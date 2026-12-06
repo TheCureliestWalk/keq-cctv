@@ -1,0 +1,153 @@
+using System.Globalization;
+using System.Text.Json;
+using KeqCctv;
+
+internal static class PlanChecks
+{
+    public static async Task Run(Action<bool, string> check)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var pass = new DiagnosticCheck(DiagnosticState.Pass, "sample");
+        var skipped = new DiagnosticCheck(DiagnosticState.NotTested, "no video");
+        var csv = RecorderDiagnostics.Csv([
+            new ConnectionResult("=SUM(1,2)", 3, "Sub", now, "4.0", "fixture", pass,
+                pass, pass, pass, skipped, pass, new DiagnosticCheck(DiagnosticState.NoData, "no event"), [110, 121, 143])
+        ], "1.3.0");
+        check(csv.Contains("\"'=SUM(1,2)\"", StringComparison.Ordinal) &&
+            csv.Contains("110 / 121 / 143", StringComparison.Ordinal) &&
+            csv.Contains("ONVIF subscription,ONVIF delivery", StringComparison.Ordinal) &&
+            csv.Contains("No data: no event", StringComparison.Ordinal) && csv.Contains("Not tested: no video", StringComparison.Ordinal),
+            "CSV retains each stage, samples and spreadsheet-safe camera names");
+
+        var camera = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var history = new EventHistory();
+        var alarm = new Alarm(camera, now.AddSeconds(-4), "Motion", "Video", now, "source-1", "notice-5");
+        check(history.Accept(alarm, now), "first device event is accepted");
+        for (var i = 0; i < 20; i++)
+            history.Accept(alarm with { CameraId = other, EventId = "noise-" + i }, now);
+        check(!history.Accept(alarm with { ReceivedAt = now.AddSeconds(8) }, now.AddSeconds(8)),
+            "a repeated event ID is filtered after reconnect and intervening traffic");
+        check(history.Accept(alarm with { CameraId = Guid.NewGuid() }, now) &&
+            history.Accept(alarm with { EventId = "notice-6" }, now),
+            "close events survive when the channel or device event identifier differs");
+        var fallback = new EventHistory();
+        check(fallback.Accept(alarm with { EventId = "" }, now) &&
+            !fallback.Accept(alarm with { EventId = "", Time = alarm.Time.AddMilliseconds(400) }, now),
+            "nearby repeated events without an ID are treated as the same alert");
+        fallback.Load([alarm], now.AddSeconds(12));
+        check(!fallback.Accept(alarm, now.AddSeconds(13)), "stored event identity survives application restart");
+
+        check(MediaEngine.ParsePresentation("[Parsed_showinfo_4 @ 00001] n:  1 pts: 31 pts_time:3.875 fmt:bgr24",
+                out var ordinal, out var pts) && ordinal == 1 && pts == TimeSpan.FromSeconds(3.875),
+            "FFmpeg presentation timestamp is decoded with its frame ordinal");
+        check(!MediaEngine.ParsePresentation("[Parsed_showinfo_0] n: 2 pts:NOPTS pts_time:NOPTS", out _, out _),
+            "missing presentation time selects the fallback");
+        var available = new PresentationClock(now);
+        check(available.Due(0, TimeSpan.FromSeconds(3.625)) == now &&
+            available.Due(1, TimeSpan.FromSeconds(3.875)) == now.AddMilliseconds(250) &&
+            available.Due(2, null) == now.AddMilliseconds(250),
+            "replay retains irregular frame timing and never schedules backward on a missing timestamp");
+
+        var executable = Path.Combine(AppContext.BaseDirectory, "KeqCctv.Checks.exe");
+        var decoded = new List<(byte Sample, TimeSpan? Presentation)>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        await MediaEngine.DecodeTimed(executable, ["-i", "timing-fixture.mkv"], (bytes, _, time) =>
+        {
+            decoded.Add((bytes[0], time));
+            return ValueTask.FromResult(false);
+        }, timeout.Token);
+        check(decoded.SequenceEqual(new (byte, TimeSpan?)[] { (24, TimeSpan.FromSeconds(3.625)), (48, TimeSpan.FromSeconds(3.875)) }),
+            "decoder pairs each raw frame with its reported presentation timestamp");
+
+        var legacy = new List<TimeSpan?>();
+        await MediaEngine.DecodeTimed(executable, ["-i", "legacy-timing-fixture.mkv"], (_, _, time) =>
+        {
+            legacy.Add(time);
+            return ValueTask.FromResult(false);
+        }, timeout.Token);
+        check(legacy.Count == 2 && legacy.All(time => time is null),
+            "a media engine without timestamp options falls back to the legacy pipeline");
+
+        var target1 = new PresentationClock(now);
+        var target2 = new PresentationClock(now);
+        var all = Enumerable.Range(0, 20).All(i => target1.Due(i, TimeSpan.FromMilliseconds(5000 + i * 170)) ==
+            target2.Due(i, TimeSpan.FromMilliseconds(9000 + i * 170)));
+        check(all, "twenty sample positions from distinct media clocks align to the same requested timeline");
+
+        using var switchTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var held = new PlaybackClock();
+        held.Set(now, false);
+        for (var passNumber = 0; passNumber < 2; passNumber++)
+        {
+            var players = Enumerable.Range(0, 6).Select(_ => new Replay(executable, new Clip("fixture.mkv", now,
+                now.AddSeconds(5)), now, held)).ToArray();
+            try
+            {
+                while (players.Any(player => !player.HasFrame && !player.Failed))
+                    await Task.Delay(25, switchTimeout.Token);
+                check(players.All(player => player.HasFrame), $"six playback workers deliver frames on simulated switch {passNumber + 1}");
+            }
+            finally
+            {
+                foreach (var player in players) player.Dispose();
+                await Task.WhenAll(players.Select(player => player.Completion)).WaitAsync(switchTimeout.Token);
+            }
+        }
+        check(true, "leaving playback closes the workers across repeated six-camera switches");
+
+        var oldPolicy = JsonSerializer.Deserialize<StoragePolicy>("""{"LimitGiB":42,"KeepDays":30}""");
+        check(oldPolicy is { LimitGiB: 42, KeepDays: 30, EndBasedRetentionConfirmed: false },
+            "legacy quota and retention configuration loads with the new deletion rule paused");
+
+        var temp = Directory.CreateTempSubdirectory("KeqPlanChecks-").FullName;
+        try
+        {
+            var archive = new Archive(temp);
+            var session = archive.NewSession(camera);
+            Directory.CreateDirectory(session);
+            var expired = Path.Combine(session, "track-000000000.mkv");
+            var recent = Path.Combine(session, "track-000000001.mkv");
+            var partial = Path.Combine(session, "track-000000002.mkv");
+            var epoch = now.AddDays(-40);
+            foreach (var file in new[] { expired, recent, partial }) File.WriteAllBytes(file, [10, 20, 30]);
+            File.SetLastWriteTimeUtc(recent, now.AddDays(-50).UtcDateTime);
+            File.WriteAllText(Path.Combine(session, "epoch"), epoch.ToString("O"));
+            var later = (now.AddHours(-2) - epoch).TotalSeconds.ToString("F3", CultureInfo.InvariantCulture);
+            var end = (now.AddHours(-1) - epoch).TotalSeconds.ToString("F3", CultureInfo.InvariantCulture);
+            File.WriteAllText(Path.Combine(session, "index.csv"),
+                $"track-000000000.mkv,0,20\ntrack-000000001.mkv,{later},{end}\ntrack-000000002.mkv,40,60");
+            var orphan = archive.NewSession(camera);
+            Directory.CreateDirectory(orphan);
+            File.WriteAllBytes(Path.Combine(orphan, "import.media.partial"), [1, 2, 3]);
+
+            check(archive.Read(camera).Count == 2 &&
+                archive.Read(camera, now.AddHours(-3), now).Single().File == recent,
+                "recovery and date filtering include only finalized segments within the requested dates");
+            var storage = new ArchiveStorage(temp, new StoragePolicy(50, 30, true));
+            check(storage.PreviewRetention(30) is { Count: 1, Bytes: 3 }, "retention preview counts by recording end, even after file modification");
+            using (var lease = storage.Pin(expired))
+            {
+                check(lease is not null && storage.PreviewRetention(30).Count == 0, "retention preview excludes active playback");
+                storage.Inspect(refresh: true, prune: true);
+                check(File.Exists(expired), "retention cannot delete a pinned clip");
+            }
+            new ArchiveStorage(temp, new StoragePolicy(50, 30, true)).Inspect(refresh: true, prune: true);
+            check(!File.Exists(expired) && File.Exists(recent) && File.Exists(partial) &&
+                archive.Read(camera).Single().File == recent,
+                "retention deletes the closed old recording and preserves recent and unfinished data");
+
+            var original = Path.Combine(temp, "source.mp4");
+            File.WriteAllBytes(original, [3, 1, 4]);
+            archive.AddImport(other, original, now.AddSeconds(-3), 2);
+            var copied = archive.Read(other).Single();
+            check(copied.Start.Offset == TimeSpan.Zero && File.Exists(original) &&
+                !Directory.EnumerateFiles(Path.GetDirectoryName(copied.File)!, "*.partial").Any(),
+                "import commits in UTC, leaves the source clip and cleans up staging files on success");
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+    }
+}
