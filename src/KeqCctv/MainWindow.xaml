@@ -1,0 +1,235 @@
+<Window x:Class="KeqCctv.MainWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Keq CCTV" Width="1440" Height="900" MinWidth="960" MinHeight="650"
+ Background="{StaticResource Canvas}" Foreground="{StaticResource Text}" FontFamily="Segoe UI" FontSize="13"
+ WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
+ SizeChanged="Window_SizeChanged">
+ <Grid Background="{StaticResource Canvas}">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="67"/><RowDefinition Height="*"/><RowDefinition Height="35"/>
+  </Grid.RowDefinitions>
+  <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+   <Grid Margin="22,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <Border Width="36" Height="36" CornerRadius="8" Background="{StaticResource Accent}" Margin="0,0,11,0">
+      <Path Data="{StaticResource IconMark}" Stroke="{StaticResource AccentInk}" StrokeThickness="1.5" Width="18" Height="18"
+       Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <TextBlock Text="Keq CCTV" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </StackPanel>
+    <Border Grid.Column="1" Background="{StaticResource Field}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+      CornerRadius="8" Padding="3" VerticalAlignment="Center">
+     <StackPanel Orientation="Horizontal">
+      <Button x:Name="LiveButton" Click="Live_Click" Width="110" Style="{StaticResource Active}" AutomationProperties.Name="Live wall">
+       <StackPanel Orientation="Horizontal">
+        <Path Style="{StaticResource Glyph}" Data="{StaticResource IconLive}" Margin="0,0,8,0"/><TextBlock Text="Live"/>
+       </StackPanel>
+      </Button>
+      <Button x:Name="PlaybackButton" Click="Playback_Click" Width="117" Style="{StaticResource Quiet}" AutomationProperties.Name="Playback">
+       <StackPanel Orientation="Horizontal">
+        <Path Style="{StaticResource Glyph}" Data="{StaticResource IconPlayback}" Margin="0,0,8,0"/><TextBlock Text="Playback"/>
+       </StackPanel>
+      </Button>
+     </StackPanel>
+    </Border>
+    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+     <TextBlock x:Name="HeaderClock" FontFamily="Consolas" Foreground="{StaticResource Mut}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+     <Button x:Name="EventsButton" Click="EventsToggle_Click" AutomationProperties.Name="Show or hide events"
+      ToolTip="Show or hide events" Margin="0,0,5,0" Style="{StaticResource Active}">
+      <Path Style="{StaticResource Glyph}" Data="{StaticResource IconAlert}"/>
+     </Button>
+     <Button Content="Settings" Click="Settings_Click" Style="{StaticResource Quiet}"/>
+    </StackPanel>
+   </Grid>
+  </Border>
+  <Grid Grid.Row="1" Margin="16,16,16,12">
+   <Grid.ColumnDefinitions>
+    <ColumnDefinition Width="220"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/>
+    <ColumnDefinition x:Name="EventsGutter" Width="16"/><ColumnDefinition x:Name="EventsColumn" Width="252"/>
+   </Grid.ColumnDefinitions>
+   <Border Style="{StaticResource Pane}" Padding="12">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="Cameras" FontSize="18" FontWeight="SemiBold" Margin="2,0,0,4"/>
+      <TextBlock x:Name="CameraSummary" Text="No cameras configured" Foreground="{StaticResource Mut}" Margin="2,0,0,13" TextWrapping="Wrap"/>
+      <Grid Margin="0,0,0,10">
+       <TextBox x:Name="CameraSearch" TextChanged="CameraSearch_Changed" AutomationProperties.Name="Search cameras" Padding="29,6,8,6"/>
+       <Path Data="{StaticResource IconSearch}" Width="12" Height="12" Stretch="Uniform" Stroke="{StaticResource Mut}"
+        StrokeThickness="1.4" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0" IsHitTestVisible="False"/>
+       <TextBlock Text="Find camera" Foreground="{StaticResource Mut}" IsHitTestVisible="False" Margin="30,0,0,0" VerticalAlignment="Center">
+        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
+         <Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions>
+          <Condition Binding="{Binding Text, ElementName=CameraSearch}" Value=""/>
+          <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=CameraSearch}" Value="False"/>
+         </MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers>
+        </Style></TextBlock.Style>
+       </TextBlock>
+      </Grid>
+     </StackPanel>
+     <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+      <Grid Margin="0,0,0,12">
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="7"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <Button x:Name="EditButton" Content="Edit" Click="Edit_Click" IsEnabled="False"/>
+       <Button x:Name="RemoveButton" Grid.Column="2" Content="Remove" Click="Remove_Click" IsEnabled="False"/>
+      </Grid>
+      <Button x:Name="RecorderButton" Click="ConnectRecorder_Click" Style="{StaticResource Primary}" Margin="0,0,0,6">
+       <StackPanel Orientation="Horizontal">
+        <Path Style="{StaticResource Glyph}" Data="{StaticResource IconRecorder}" Margin="0,0,8,0"/>
+        <TextBlock Text="Connect recorder"/>
+       </StackPanel>
+      </Button>
+      <Button Click="Add_Click" AutomationProperties.Name="Add RTSP camera" Margin="0,0,0,6">
+       <StackPanel Orientation="Horizontal"><Path Style="{StaticResource Glyph}" Data="{StaticResource IconPlus}" Width="12" Height="12" Margin="0,0,7,0"/><TextBlock Text="Add RTSP camera"/></StackPanel>
+      </Button>
+      <Button Content="Test recorder" Click="TestRecorder_Click"/>
+     </StackPanel>
+     <Grid>
+      <TextBlock x:Name="CameraEmpty" Text="Connected cameras will appear here." Foreground="{StaticResource Mut}" TextWrapping="Wrap" Margin="5,4,5,0"/>
+      <ListBox x:Name="CameraList" SelectionChanged="Camera_Changed" AutomationProperties.Name="Cameras">
+       <ListBox.ItemTemplate><DataTemplate>
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="31"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <Border Width="25" Height="25" Background="{StaticResource Surface}" CornerRadius="5" HorizontalAlignment="Left">
+          <Path Data="{StaticResource IconCamera}" Stroke="{StaticResource Mut}" StrokeThickness="1.3" Width="13" Height="13"
+           Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+         </Border>
+         <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" Foreground="{StaticResource Text}"
+          TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Name}"/>
+        </Grid>
+       </DataTemplate></ListBox.ItemTemplate>
+      </ListBox>
+     </Grid>
+    </DockPanel>
+   </Border>
+   <Grid Grid.Column="2">
+    <Grid.RowDefinitions><RowDefinition Height="49"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel LastChildFill="True" Margin="0,0,0,8">
+     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+      <Button x:Name="PreviousButton" Content="&#x2039;" FontSize="16" Width="29" Padding="0" Click="Previous_Click"
+       ToolTip="Previous cameras" AutomationProperties.Name="Previous cameras" Style="{StaticResource Quiet}"/>
+      <TextBlock x:Name="PageLabel" FontFamily="Consolas" Foreground="{StaticResource Mut}" VerticalAlignment="Center" Margin="1,0"/>
+      <Button x:Name="NextButton" Content="&#x203A;" FontSize="16" Width="29" Padding="0" Click="Next_Click"
+       ToolTip="Next cameras" AutomationProperties.Name="Next cameras" Style="{StaticResource Quiet}" Margin="0,0,6,0"/>
+      <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="7" Padding="2">
+       <StackPanel Orientation="Horizontal">
+        <Button x:Name="SingleView" Content="1" Tag="1" Click="Layout_Click" MinHeight="29" Padding="8,4"
+         ToolTip="One camera" AutomationProperties.Name="One camera layout" Style="{StaticResource Quiet}"/>
+        <Button x:Name="QuadView" Content="2&#xD7;2" Tag="4" Click="Layout_Click" MinHeight="29" Padding="8,4"
+         ToolTip="Four cameras" AutomationProperties.Name="Four camera layout" Style="{StaticResource Active}"/>
+        <Button x:Name="NineView" Content="3&#xD7;3" Tag="9" Click="Layout_Click" MinHeight="29" Padding="8,4"
+         ToolTip="Nine cameras" AutomationProperties.Name="Nine camera layout" Style="{StaticResource Quiet}"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+     <TextBlock x:Name="WallTitle" Text="Camera wall" FontSize="24" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+    </DockPanel>
+    <Grid Grid.Row="1">
+     <UniformGrid x:Name="Wall" Columns="2" Margin="-3"/>
+     <Border x:Name="WelcomePanel" Style="{StaticResource Pane}" Background="{StaticResource Field}" Visibility="Collapsed">
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18">
+       <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12"
+        Width="56" Height="56" HorizontalAlignment="Center" Margin="0,0,0,15">
+        <Path Data="{StaticResource IconCamera}" Stroke="{StaticResource Accent}" StrokeThickness="1.5" Width="24" Height="24"
+         Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       </Border>
+       <TextBlock Text="Set up your camera wall" FontSize="22" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
+       <TextBlock Text="Connect your recorder or add an RTSP camera." Foreground="{StaticResource Mut}"
+        TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,16"/>
+       <Button Content="Connect recorder" Click="ConnectRecorder_Click" Style="{StaticResource Primary}" HorizontalAlignment="Center"/>
+      </StackPanel>
+     </Border>
+    </Grid>
+    <Border x:Name="TimelinePanel" Grid.Row="2" Style="{StaticResource Pane}" Visibility="Collapsed" Margin="0,12,0,0" Padding="12,9">
+     <StackPanel>
+      <WrapPanel Margin="0,0,0,8" VerticalAlignment="Center">
+       <Button x:Name="PlayButton" Content="Play" Width="66" Click="Play_Click" Style="{StaticResource Primary}" Margin="0,0,6,3"/>
+       <Button Content="&#x2212;15 s" Click="Back_Click" Margin="0,0,4,3" ToolTip="Back 15 seconds"/>
+       <Button Content="+15 s" Click="Forward_Click" Margin="0,0,10,3" ToolTip="Forward 15 seconds"/>
+       <DatePicker x:Name="Day" SelectedDateChanged="Day_Changed" Width="117" Height="30" Margin="0,0,9,3"
+        AutomationProperties.Name="Playback date"/>
+       <TextBlock x:Name="PositionLabel" FontFamily="Consolas" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,12,3"/>
+       <Button x:Name="ImportButton" Content="Import clip" Click="Import_Click" Margin="0,0,0,3" IsEnabled="False"/>
+      </WrapPanel>
+      <WrapPanel Margin="0,0,0,7">
+       <ComboBox x:Name="PlaybackSource" Width="143" SelectedIndex="0" Margin="0,0,7,4"
+        SelectionChanged="PlaybackSource_Changed" AutomationProperties.Name="Playback source">
+        <ComboBoxItem Content="NVR, then PC"/><ComboBoxItem Content="PC archive only"/>
+       </ComboBox>
+       <Button x:Name="RecorderRefresh" Content="Refresh NVR" Click="RefreshRecorder_Click" Margin="0,0,8,4"/>
+       <TextBlock x:Name="RecorderStatus" TextWrapping="Wrap" Foreground="{StaticResource Mut}" VerticalAlignment="Center"/>
+      </WrapPanel>
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+       <Grid.RowDefinitions><RowDefinition Height="16"/><RowDefinition Height="Auto"/><RowDefinition Height="22"/></Grid.RowDefinitions>
+       <TextBlock Text="Local time" FontSize="11" Foreground="{StaticResource Mut}" Margin="0,0,4,0"/>
+       <Grid Grid.Column="1" Margin="6,0">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <TextBlock Text="00:00" FontFamily="Consolas" FontSize="10" Foreground="{StaticResource Mut}"/>
+        <TextBlock x:Name="QuarterOne" Grid.Column="1" Text="06:00" FontFamily="Consolas" FontSize="10" Foreground="{StaticResource Mut}"/>
+        <TextBlock x:Name="QuarterTwo" Grid.Column="2" Text="12:00" FontFamily="Consolas" FontSize="10" Foreground="{StaticResource Mut}"/>
+        <TextBlock x:Name="QuarterThree" Grid.Column="3" Text="18:00" FontFamily="Consolas" FontSize="10" Foreground="{StaticResource Mut}"/>
+        <TextBlock Grid.Column="3" Text="24:00" FontFamily="Consolas" FontSize="10" Foreground="{StaticResource Mut}" HorizontalAlignment="Right"/>
+       </Grid>
+       <StackPanel x:Name="CoverageNames" Grid.Row="1"/>
+       <Canvas x:Name="Coverage" Grid.Column="1" Grid.Row="1" Height="16" Margin="6,0" Background="{StaticResource Field}" ClipToBounds="True"
+        ToolTip="Click a track to seek all cameras" Cursor="Hand" SizeChanged="Coverage_Changed" MouseLeftButtonDown="Coverage_Click"/>
+       <Slider x:Name="Timeline" Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="86399.875" SmallChange="1" LargeChange="60"
+        IsMoveToPointEnabled="True" ValueChanged="Timeline_Changed" AutomationProperties.Name="Shared playback timeline"/>
+      </Grid>
+     </StackPanel>
+    </Border>
+   </Grid>
+   <Border x:Name="EventsPanel" Grid.Column="4" Style="{StaticResource Pane}" Padding="12">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Top">
+      <DockPanel Margin="2,0,2,12">
+       <TextBlock Text="Events" FontSize="18" FontWeight="SemiBold"/>
+       <TextBlock x:Name="EventCount" FontFamily="Consolas" Foreground="{StaticResource Mut}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+      </DockPanel>
+      <UniformGrid Rows="1" Margin="0,0,0,10">
+       <Button x:Name="AllEvents" Content="All" Tag="All" Click="EventFilter_Click" Padding="5,4" Style="{StaticResource Active}"/>
+       <Button x:Name="MotionEvents" Content="Motion" Tag="Motion" Click="EventFilter_Click" Padding="5,4" Style="{StaticResource Quiet}"/>
+       <Button x:Name="PersonEvents" Content="Person" Tag="Person" Click="EventFilter_Click" Padding="5,4" Style="{StaticResource Quiet}"/>
+      </UniformGrid>
+     </StackPanel>
+     <StackPanel DockPanel.Dock="Bottom">
+      <Border Height="1" Background="{StaticResource Line}" Margin="0,6,0,10"/>
+      <TextBlock x:Name="EventStatus" Foreground="{StaticResource Mut}" TextWrapping="Wrap" Margin="2,0,0,9"/>
+      <Button x:Name="JumpButton" Content="Jump to event" Click="Event_Click" IsEnabled="False"/>
+     </StackPanel>
+     <Grid>
+      <TextBlock x:Name="EventEmpty" Text="No events received yet." Foreground="{StaticResource Mut}" TextWrapping="Wrap" Margin="4,3,2,0"/>
+      <ListBox x:Name="EventList" MouseDoubleClick="Event_DoubleClick" SelectionChanged="EventSelection_Changed"
+       KeyDown="EventList_KeyDown" AutomationProperties.Name="Camera events">
+       <ListBox.ItemTemplate><DataTemplate>
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <Ellipse Width="6" Height="6" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,7,0,0">
+          <Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="{StaticResource Motion}"/>
+           <Style.Triggers><DataTrigger Binding="{Binding Kind}" Value="Person"><Setter Property="Fill" Value="{StaticResource Person}"/></DataTrigger></Style.Triggers>
+          </Style></Ellipse.Style>
+         </Ellipse>
+         <StackPanel Grid.Column="1">
+          <TextBlock Text="{Binding Kind}" FontWeight="SemiBold" Foreground="{StaticResource Text}" ToolTip="{Binding Details}"/>
+          <TextBlock Text="{Binding Camera}" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Camera}"/>
+          <TextBlock Text="{Binding Time}" Foreground="{StaticResource Mut}" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0"/>
+         </StackPanel>
+        </Grid>
+       </DataTemplate></ListBox.ItemTemplate>
+      </ListBox>
+     </Grid>
+    </DockPanel>
+   </Border>
+  </Grid>
+  <Border Grid.Row="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
+   <DockPanel Margin="16,0">
+    <TextBlock x:Name="EngineStatus" DockPanel.Dock="Right" Foreground="{StaticResource Mut}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+    <TextBlock x:Name="LocalStorageLabel" DockPanel.Dock="Right" Foreground="{StaticResource Mut}" VerticalAlignment="Center" Margin="10,0"/>
+    <TextBlock x:Name="Status" Text="Connect your recorder or add an RTSP camera." VerticalAlignment="Center"
+     Foreground="{StaticResource Mut}" TextTrimming="CharacterEllipsis"/>
+   </DockPanel>
+  </Border>
+ </Grid>
+</Window>
