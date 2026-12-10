@@ -198,9 +198,10 @@ internal sealed class Recorder : IDisposable
         foreach (var group in groups)
         {
             var item = group.ToDictionary(g => g.Match.Groups[2].Value, g => g.Pair.Value, StringComparer.OrdinalIgnoreCase);
+            // Dahua accepts one-based channels in search requests and returns zero-based channel indices.
             if (item.TryGetValue("Channel", out var reported) &&
                 (!int.TryParse(reported, NumberStyles.None, CultureInfo.InvariantCulture, out var reportedChannel) ||
-                 reportedChannel != channel)) continue;
+                 reportedChannel != channel - 1)) continue;
             if (item.TryGetValue("Type", out var type) && type.Equals("jpg", StringComparison.OrdinalIgnoreCase)) continue;
             if (!item.TryGetValue("StartTime", out var start) || !item.TryGetValue("EndTime", out var end) ||
                 !DateTime.TryParseExact(start, TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var a) ||

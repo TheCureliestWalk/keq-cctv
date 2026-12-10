@@ -128,15 +128,15 @@ internal static class RecorderChecks
                 "factory.create" => "result=0042",
                 "findNextFile" when pages++ == 0 => """
                     found=3
-                    items[0].Channel=3
+                    items[0].Channel=2
                     items[0].StartTime=2026-12-05 08:28:00
                     items[0].EndTime=2026-12-05 08:31:00
                     items[0].Type=dav
-                    items[1].Channel=2
-                    items[1].StartTime=2026-12-05 08:30:00
+                    items[1].Channel=3
+                    items[1].StartTime=2026-12-05 08:30:20
                     items[1].EndTime=2026-12-05 08:31:00
-                    items[2].Channel=3
-                    items[2].StartTime=2026-12-05 08:30:00
+                    items[2].Channel=2
+                    items[2].StartTime=2026-12-05 08:30:40
                     items[2].EndTime=2026-12-05 08:31:00
                     items[2].Type=jpg
                     """,
