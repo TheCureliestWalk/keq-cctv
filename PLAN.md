@@ -158,3 +158,13 @@ flowchart TD
     L --> M["Save Main stream footage from the rolling buffer"]
     M --> N["Double-click the event to play its 20-second window"]
 ```
+
+## Recorded detection overlays and event thumbnails
+
+Requested 2026-12-11. Preserve detection boxes in local recordings, give tracked objects stable numeric IDs, and show a snapshot and detection source on each event row.
+
+- [ ] Save detection boxes, class, confidence, and track ID alongside local recordings and event clips. Store normalized coordinates with the corresponding video timestamps. Draw the boxes during playback and keep them aligned when seeking, pausing, changing speed, or zooming. Preserve the original video and support exporting an annotated clip with the overlays visible in external players.
+- [ ] Give each detected object a numeric ID scoped to its camera and tracking session. Keep the same ID across consecutive observations of the same object. Give new objects distinct IDs and expire lost tracks after a bounded gap. Show the ID beside the class on live boxes and recorded overlays. Keep box IDs active when AI Detection is on, even if the walking trail toggle is off.
+- [ ] Place a small snapshot thumbnail on the left side of each event row. Use the matching camera frame nearest the event time, or extract it from the linked clip when ready. Keep a placeholder for older events without a frame or clip. Keep thumbnail loading off the UI thread and remove stored thumbnails when their associated footage expires under the archive policy.
+- [ ] Put a camera icon beside event labels reported by the camera or recorder, and an AI icon beside app-generated detections. Save the source with the event so the icon survives restart. Show both icons if the same event is confirmed by both sources, while retaining one event row. Give each icon a text label for tooltips and screen readers.
+- [ ] Verify stable IDs across moving objects, crossings, and brief occlusions. Verify recorded box and thumbnail timing, playback with and without overlay metadata, source badges before and after restart, and older event compatibility. Run the required Release build and record the results here.
