@@ -38,6 +38,35 @@ internal static class PlanChecks
         fallback.Load([alarm], now.AddSeconds(12));
         check(!fallback.Accept(alarm, now.AddSeconds(13)), "stored event identity survives application restart");
 
+        var detections = new EventHistory();
+        var ai = alarm with { Kind = "Person", Topic = EventHistory.AiPersonTopic, EventId = "", SourceToken = "" };
+        check(detections.Accept(ai, now) &&
+              !detections.Accept(alarm with { Kind = "Person", Time = ai.Time.AddSeconds(1) }, now) &&
+              detections.Accept(alarm, now) &&
+              detections.Accept(ai with { CameraId = other }, now) &&
+              detections.Accept(ai with { Time = ai.Time.AddSeconds(4) }, now),
+            "AI and ONVIF person notices coalesce within one camera without dropping motion or subsequent events");
+
+        var recorder = new Camera(camera, "Fixture", DefaultRecorder.StreamUrl(3, true), "", "", "", "", false, 0);
+        check(DeviceAddress.CameraStream(recorder, sub: false) == DefaultRecorder.StreamUrl(3, false) &&
+              DeviceAddress.CameraStream(recorder, sub: true) == DefaultRecorder.StreamUrl(3, true),
+            "a recorder camera derives main and substream without changing its wall selection");
+        var manual = recorder with { Stream = "rtsp://fixture.example/live" };
+        check(DeviceAddress.CameraStream(manual, sub: false) == "rtsp://fixture.example/live" &&
+              DeviceAddress.CameraStream(manual, sub: true) is null &&
+              DeviceAddress.CameraStream(manual with { SubStream = "rtsp://fixture.example/sub" }, sub: true) ==
+                "rtsp://fixture.example/sub",
+            "legacy manual cameras retain their live source and use an explicit substream for detection");
+        var legacySettings = JsonSerializer.Deserialize<Settings>("""{"Ffmpeg":"","Archive":"fixture","Cameras":[]}""");
+        check(legacySettings is { AiEnabled: false, AiModel: "", AiFramesPerSecond: 3 },
+            "existing settings load with AI detection off and a three FPS target");
+
+        var timeSource = new ManualTime();
+        var slow = new PlaybackClock(timeSource);
+        slow.Set(now, true, .25);
+        timeSource.Timestamp += 4 * TimeSpan.TicksPerSecond;
+        check(slow.Now == now.AddSeconds(1), "clip playback at quarter speed advances one media second in four seconds");
+
         check(MediaEngine.ParsePresentation("[Parsed_showinfo_4 @ 00001] n:  1 pts: 31 pts_time:3.875 fmt:bgr24",
                 out var ordinal, out var pts) && ordinal == 1 && pts == TimeSpan.FromSeconds(3.875),
             "FFmpeg presentation timestamp is decoded with its frame ordinal");
@@ -103,6 +132,47 @@ internal static class PlanChecks
         var temp = Directory.CreateTempSubdirectory("KeqPlanChecks-").FullName;
         try
         {
+            var automaticModel = Path.Combine(temp, "yolo26n.onnx");
+            var selectedModel = Path.Combine(temp, "selected.onnx");
+            var nano = Path.Combine(temp, "rfdetr-nano.onnx");
+            File.WriteAllBytes(automaticModel, []);
+            File.WriteAllBytes(selectedModel, []);
+            File.WriteAllBytes(nano, []);
+            var defaults = Settings.Defaults;
+            check(defaults.ResolveAiModel(temp) == automaticModel &&
+                  (defaults with { AiModel = selectedModel }).ResolveAiModel(temp) == selectedModel &&
+                  (defaults with { AiModel = Path.Combine(temp, "missing.onnx") }).ResolveAiModel(temp) is null,
+                "AI discovers the local default model and preserves a custom model choice");
+
+            var crop = new DetectionRegion(.25, .2, .5, .6);
+            var line = new TripwireLine(.3, .55, .7, .55, Reverse: true);
+            var framed = new DetectionBox(.375, .25, .25, .5, 2, .84, "car");
+            var full = DetectionGeometry.ToContent(framed, new VideoFrameArea(160, 0, 320, 360), crop);
+            var projected = DetectionGeometry.ToPaddedFrame(full, new VideoFrameArea(0, 20, 640, 320));
+            check(Math.Abs(projected.X - .375) < .001 && Math.Abs(projected.Y - 132d / 360) < .001 &&
+                Math.Abs(projected.Width - .25) < .001 && projected is { ClassId: 2, Label: "car", Score: .84 },
+                "cropped and padded detections preserve class, confidence and the full-frame box");
+            var privateCamera = manual with { DetectionCrop = crop, Tripwire = line, Password = "fixture-recorder-secret",
+                MainStream = "rtsp://camera.example/high", SubStream = "rtsp://camera.example/low" };
+            var database = Path.Combine(temp, "config.db");
+            var selected = defaults with { Cameras = [privateCamera], AiDetector = DetectionModelKind.RfDetr,
+                AiModel = selectedModel, RfDetrModel = nano };
+            ConfigStore.Save(database, selected);
+            var loaded = ConfigStore.Load(database);
+            check(loaded.Cameras.Single() == privateCamera && loaded.AiDetector == DetectionModelKind.RfDetr &&
+                loaded.ResolveAiModel(temp) == nano && loaded.ResolveAiModel(temp, DetectionModelKind.Yolo26n) == selectedModel,
+                "SQLite reload restores model choice, both local paths, camera credentials, crop and tripwire");
+            check(File.ReadAllBytes(database).AsSpan().IndexOf("fixture-recorder-secret"u8) < 0,
+                "SQLite stores recorder credentials with Windows DPAPI");
+            check(DeviceAddress.DetectionStream(privateCamera) == privateCamera.MainStream &&
+                DeviceAddress.DetectionStream(privateCamera with { DetectionCrop = null }) == privateCamera.SubStream &&
+                DeviceAddress.DetectionStream(manual with { Tripwire = line }) == manual.Stream,
+                "detection uses Main for a crop, Sub by default, and a configured tripwire can use a main-only camera");
+            var protectedSettings = Path.Combine(temp, "legacy.dpapi");
+            Settings.SaveProtected(protectedSettings, selected);
+            check(Settings.LoadProtected<Settings>(protectedSettings)?.Cameras.Single() == privateCamera,
+                "DPAPI settings can carry camera geometry and preserve credentials");
+
             var archive = new Archive(temp);
             var session = archive.NewSession(camera);
             Directory.CreateDirectory(session);
@@ -149,5 +219,12 @@ internal static class PlanChecks
         {
             Directory.Delete(temp, recursive: true);
         }
+    }
+
+    private sealed class ManualTime : TimeProvider
+    {
+        public long Timestamp { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Timestamp;
     }
 }

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -18,6 +19,9 @@ public partial class MainWindow
         Check(WelcomePanel.Visibility == Visibility.Visible && Wall.Visibility == Visibility.Hidden,
             "first launch offers recorder setup");
         TestRecorderDialog();
+        TestTileImagePresets();
+        TestTileZoom();
+        TestDetectionArea();
         var diagnostics = new DiagnosticsForm(this, settings, ffmpeg);
         var columnHeaders = Descendants(diagnostics).OfType<DataGrid>().Single().Columns.Select(column => column.Header).ToHashSet();
         Check(columnHeaders.IsSupersetOf(["Network", "Login protection", "RTSP access", "Video", "NVR index",
@@ -28,7 +32,26 @@ public partial class MainWindow
         Check(Descendants(preferences).OfType<TextBox>().Any(box => box.Text == settings.Storage.LimitGiB.ToString()) &&
               Descendants(preferences).OfType<TextBox>().Any(box => box.Text == settings.RecorderOffsetMinutes.ToString()),
             "settings includes the archive limit and recorder UTC offset");
+        Check(Descendants(preferences).OfType<TextBox>().Any(box => box.IsReadOnly) &&
+              Descendants(preferences).OfType<TextBox>().Any(box => box.Text == "3") && AiToggle.IsChecked == false,
+            "AI detection starts off and settings expose the model and three FPS default");
         preferences.Close();
+        TestDetectionSettings();
+        var originalSettings = settings;
+        settings = settings with { AiModel = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.onnx") };
+        var openedAiSetup = false;
+        var closeSetup = Dispatcher.InvokeAsync(() =>
+        {
+            if (Application.Current.Windows.OfType<SettingsForm>().FirstOrDefault(form => form.IsVisible) is not { } setup) return;
+            openedAiSetup = true;
+            setup.Close();
+        }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        AiToggle.IsChecked = true;
+        AiToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        closeSetup.Abort();
+        settings = originalSettings;
+        Check(openedAiSetup && AiToggle.IsChecked == false,
+            "enabling AI with a missing model opens setup and cancellation keeps detection off");
 
         string[] names = ["Front entrance", "Driveway", "Workshop", "Back gate", "Side yard", "Garage"];
         var sample = names.Select((name, index) => new Camera(Guid.NewGuid(), name,
@@ -38,8 +61,20 @@ public partial class MainWindow
         Check(Wall.Children.Count == 4 && NextButton.IsEnabled && !PreviousButton.IsEnabled, "four-camera wall and pagination");
         Click(NextButton);
         Check(tiles.ContainsKey(sample[4].Id) && PreviousButton.IsEnabled && !NextButton.IsEnabled, "next page shows remaining cameras");
+        ToggleCameraFocus(sample[5]);
+        Check(Wall.Children.Count == 1 && tiles.ContainsKey(sample[5].Id), "focus opens the clicked camera on page two");
+        ToggleCameraFocus(sample[5]);
+        Check(Wall.Children.Count == 4 && tiles.ContainsKey(sample[4].Id) && PreviousButton.IsEnabled,
+            "leaving focus restores the previous four-camera page");
         Click(NineView);
         Check(Wall.Children.Count == 9 && tiles.Count == 6 && !NextButton.IsEnabled, "nine-tile view shows all configured cameras");
+        ToggleCameraFocus(sample[3]);
+        ToggleCameraFocus(sample[3]);
+        Check(Wall.Children.Count == 9 && tiles.Count == 6, "leaving focus restores the nine-camera layout");
+        ToggleCameraFocus(sample[3]);
+        Click(SingleView);
+        ToggleCameraFocus(sample[3]);
+        Check(Wall.Children.Count == 1 && tiles.ContainsKey(sample[3].Id), "the one-camera toolbar selection clears the saved layout");
         Click(QuadView);
         CameraSearch.Text = "Workshop";
         Check(CameraList.Items.Count == 1 && tiles.Count == 4, "camera search filters the list without resetting the wall");
@@ -53,18 +88,49 @@ public partial class MainWindow
         var at = DayStart.AddHours(9).AddMinutes(5);
         var colors = ArrayPool<byte>.Shared.Rent(MediaEngine.Stride * MediaEngine.Height);
         Array.Fill<byte>(colors, 38);
-        using (var frame = new Frame(colors, 0))
+        var timestamp = Stopwatch.GetTimestamp();
+        using (var frame = new Frame(colors, timestamp))
         {
             var tile = tiles[sample[0].Id];
-            tile.SetStatus("Live", false);
-            tile.Show(frame);
+            var other = tiles[sample[1].Id];
+            var capture = (MenuItem)tile.Root.ContextMenu!.Items[0];
+            Check((string)capture.Header == "Capture" && capture.Icon is not null && !capture.IsEnabled,
+                "camera context menu has an icon and disables capture until a frame arrives");
+            tile.SetLiveFrame("Live", frame, timestamp);
+            other.SetLiveFrame("Live", frame, timestamp);
             Check(tile.ShowingVideo, "camera tile renders a decoded BGR frame");
+            Check(HasTileStatus(tile, "Live", "Online"), "fresh live frames display green Live");
+            tile.SetLiveFrame("Live", null, timestamp + Stopwatch.Frequency - 1);
+            Check(HasTileStatus(tile, "Live", "Online"), "a gap under one second stays green");
+            tile.SetLiveFrame("Live", null, timestamp + Stopwatch.Frequency);
+            Check(HasTileStatus(tile, "Jitter 1 s", "Danger") && HasTileStatus(other, "Live", "Online"),
+                "a frame gap turns only its own camera red");
+            Check(capture.IsEnabled && tile.Snapshot() is { IsFrozen: true }, "a displayed frame can be captured");
+            var snapshot = tile.Snapshot()!;
+            var later = timestamp + 3 * Stopwatch.Frequency;
+            tile.SetLiveFrame("Connecting", null, later);
+            Check(HasTileStatus(tile, "Jitter 3 s", "Danger") && !tile.ShowingVideo && !capture.IsEnabled,
+                "the jitter timer continues during reconnect and a cleared frame cannot be captured");
+            var replacement = ArrayPool<byte>.Shared.Rent(MediaEngine.Stride * MediaEngine.Height);
+            Array.Fill<byte>(replacement, 93);
+            using var fresh = new Frame(replacement, later);
+            tile.SetLiveFrame("Live", fresh, later);
+            Check(HasTileStatus(tile, "Live", "Online"), "a fresh live frame clears the jitter timer");
+            TestSnapshot(snapshot);
             tile.SetStatus("No signal", true);
-            Check(!tile.ShowingVideo, "camera tile clears a stale frame when the stream goes offline");
+            Check(!tile.ShowingVideo && tile.Snapshot() is null, "a cleared camera tile cannot capture a stale frame");
         }
 
         alarms = [new Alarm(sample[0].Id, at, "Person", "Sample"), new Alarm(sample[1].Id, at.AddMinutes(-9), "Motion", "Sample"),
             new Alarm(sample[2].Id, at.AddMinutes(-22), "Motion", "Sample")];
+        var eventPlayer = new EventClipPlayer(this, alarms[0], sample[0].Name, "ffmpeg.exe", archive);
+        var eventControls = Descendants(eventPlayer).ToArray();
+        Check(eventControls.OfType<Button>().Any(button => Equals(button.Content, "Play")) &&
+              eventControls.OfType<Slider>().Any() && eventControls.OfType<ComboBox>().Single().Items.Cast<string>()
+                  .SequenceEqual(new[] { "1×", "0.5×", "0.25×" }),
+            "single-camera event player has play, seeking and slow speed controls");
+        eventPlayer.Close();
+        TestCrossingPlayback();
         RefreshEvents();
         Click(MotionEvents);
         Check(EventList.Items.Count == 2, "motion filter shows motion events");
@@ -136,6 +202,65 @@ public partial class MainWindow
         Check(TimelinePanel.Visibility == Visibility.Collapsed, "live mode hides playback controls");
     }
 
+    private void TestCrossingPlayback()
+    {
+        if (ffmpeg is not { } engine) return;
+        var scratch = Directory.CreateTempSubdirectory("KeqCctv-CrossingPlayback-");
+        try
+        {
+            var isolated = new Archive(scratch.FullName);
+            var crossing = new Alarm(Guid.NewGuid(), DateTimeOffset.UtcNow, "Entered", "car", EventId: "fixture-crossing");
+            var bounds = EventWindows.Bounds(crossing.Time);
+            var session = Directory.CreateDirectory(isolated.NewSession(crossing.CameraId)).FullName;
+            using (var media = MediaEngine.Start(engine, ["-v", "error", "-f", "lavfi", "-i",
+                "color=blue:size=160x90:rate=10", "-t", "20", "-c:v", "mpeg4", "-f", "matroska",
+                Path.Combine(session, Archive.EventStageName)]))
+            {
+                if (!media.WaitForExit(5_000)) { media.Kill(); throw new IOException("Test clip generation timed out."); }
+                Check(media.ExitCode == 0, "FFmpeg generated a twenty-second crossing clip");
+            }
+            isolated.PublishEventClip(new EventWindow(crossing.CameraId, bounds.Start, bounds.End, [crossing]),
+                session, [bounds]);
+            var player = new EventClipPlayer(this, crossing, "Fixture", engine, isolated);
+            var controls = Descendants(player).ToArray();
+            var slider = controls.OfType<Slider>().Single();
+            var play = controls.OfType<Button>().Single();
+            var speed = controls.OfType<ComboBox>().Single();
+            var surface = controls.OfType<TileVideoSurface>().Single();
+            Exception? failure = null;
+            player.Loaded += async (_, _) =>
+            {
+                try
+                {
+                    await WaitFor(() => surface.Source is not null && slider.Value > 0);
+                    Check(slider.Maximum == 20, "crossing playback spans ten seconds before and after the event");
+                    play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(Equals(play.Content, "Play"), "crossing playback pauses");
+                    slider.Value = 12;
+                    await Task.Delay(250);
+                    await WaitFor(() => surface.Source is not null);
+                    Check(Math.Abs(slider.Value - 12) < .01, "crossing playback seeks while paused");
+                    speed.SelectedIndex = 2;
+                    play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitFor(() => slider.Value > 12);
+                    Check(Equals(play.Content, "Pause") && slider.Value < 13, "crossing playback resumes at quarter speed");
+                }
+                catch (Exception error) { failure = error; }
+                finally { player.Close(); }
+            };
+            player.ShowDialog();
+            Check(player.DecoderCompletion.Wait(TimeSpan.FromSeconds(5)), "closing crossing playback releases the decoder");
+            if (failure is not null) throw new InvalidOperationException("Crossing playback smoke test failed.", failure);
+        }
+        finally { scratch.Delete(recursive: true); }
+
+        static async Task WaitFor(Func<bool> ready)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!ready()) await Task.Delay(30, timeout.Token);
+        }
+    }
+
     private void TestRecorderDialog()
     {
         var dialog = new CameraForm(this, null, "");
@@ -178,6 +303,33 @@ public partial class MainWindow
         yield return parent;
         foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
             foreach (var element in Descendants(child)) yield return element;
+    }
+
+    private bool HasTileStatus(Tile tile, string label, string brush) =>
+        Descendants(tile.Root).OfType<TextBlock>().Any(text => text.Text == label && text.Foreground == Theme(brush));
+
+    private static void TestSnapshot(BitmapSource frame)
+    {
+        var documents = Directory.CreateTempSubdirectory("KeqCctv-Snapshot-");
+        try
+        {
+            var time = new DateTimeOffset(2026, 12, 7, 18, 4, 9, TimeSpan.FromHours(7));
+            var path = CameraSnapshot.Save(frame, documents.FullName, "Front/door:1", time);
+            var duplicate = CameraSnapshot.Save(frame, documents.FullName, "Front/door:1", time);
+            var reserved = CameraSnapshot.Save(frame, documents.FullName, "CON.txt", time);
+            Check(Path.GetRelativePath(documents.FullName, path) == @"KeqCCTV\Front_door_1\2026-12-07_18-04-09.png" &&
+                  Path.GetFileName(duplicate) == "2026-12-07_18-04-09_2.png" && File.Exists(duplicate) &&
+                  Path.GetFileName(Path.GetDirectoryName(reserved)) == "_CON.txt",
+                "snapshots use a Windows-safe camera folder, local 24-hour timestamp, and collision suffix");
+            using var stream = File.OpenRead(path);
+            var png = new PngBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+            var bgr = new FormatConvertedBitmap(png, PixelFormats.Bgr24, null, 0);
+            var pixel = new byte[3];
+            bgr.CopyPixels(new Int32Rect(0, 0, 1, 1), pixel, 3, 0);
+            Check(bgr.PixelWidth == 640 && bgr.PixelHeight == 360 && pixel.SequenceEqual(new byte[] { 38, 38, 38 }),
+                "PNG stores the displayed frame at capture time even after a replacement frame arrives");
+        }
+        finally { documents.Delete(recursive: true); }
     }
 
     private void CapturePreview(string filename)

@@ -93,10 +93,10 @@ internal class Form : Window
 
 internal sealed class CameraForm : Form
 {
-    private readonly TextBox name, url, address, username, source, delay;
+    private readonly TextBox name, url, mainUrl, subUrl, address, username, source, delay;
     private readonly PasswordBox password;
     private readonly CheckBox record;
-    private readonly ComboBox profiles;
+    private readonly ComboBox profiles, profileTarget;
     private readonly Button discover;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Guid id;
@@ -133,6 +133,10 @@ internal sealed class CameraForm : Form
         name = Field("_Camera name", camera?.Name ?? "");
         url = Field("_RTSP URL", camera?.Stream ?? "");
         url.ToolTip = "Use the separate username and password fields.";
+        mainUrl = Field("Main RTSP URL (optional)", camera?.MainStream ?? "");
+        mainUrl.ToolTip = "Used for event recordings. The built-in recorder derives Main automatically. Other cameras use the live URL when blank.";
+        subUrl = Field("Sub RTSP URL (optional)", camera?.SubStream ?? "");
+        subUrl.ToolTip = "Used for AI Detection. The built-in recorder derives Sub automatically.";
         Section("Connection");
         address = Field("_ONVIF host or device service URL (optional)",
             camera?.Onvif ?? (recorderPassword is null ? "" : DefaultRecorder.Host));
@@ -140,8 +144,13 @@ internal sealed class CameraForm : Form
         password = Label("_Password", new PasswordBox { Password = camera?.Password ?? recorderPassword ?? "" });
         discover = Action("Inspect ONVIF device", () => _ = Discover());
         Fields.Children.Add(discover);
+        profileTarget = Label("Use ONVIF profile for", new ComboBox
+        {
+            ItemsSource = new[] { "Live view", "Main recording stream", "AI substream" }, SelectedIndex = 0
+        });
         profiles = Label("ONVIF _stream profile", new ComboBox { DisplayMemberPath = "Name", IsEnabled = false });
         profiles.SelectionChanged += (_, _) => { if (profiles.SelectedItem is DeviceProfile result) _ = SelectProfile(result); };
+        profileTarget.SelectionChanged += (_, _) => profiles.SelectedIndex = -1;
         source = Field("ONVIF event source _token (optional)", camera?.SourceToken ?? "");
         source.ToolTip = "Use the channel's event source token when one recorder serves several cameras.";
         if (source.Text.Length == 0 && suggestedSource.Length > 0)
@@ -162,6 +171,11 @@ internal sealed class CameraForm : Form
             void ApplyPreset()
             {
                 if (channel.SelectedItem is not int selectedChannel) return;
+                if (recorderChannel is int previousChannel && previousChannel != selectedChannel)
+                {
+                    mainUrl.Clear();
+                    subUrl.Clear();
+                }
                 recorderChannel = selectedChannel;
                 var nextName = $"Channel {selectedChannel}";
                 if (string.IsNullOrWhiteSpace(name.Text) || name.Text == generatedName) name.Text = nextName;
@@ -204,6 +218,7 @@ internal sealed class CameraForm : Form
     private void SetConnectionEnabled(bool enabled)
     {
         address.IsEnabled = username.IsEnabled = password.IsEnabled = enabled;
+        profileTarget.IsEnabled = enabled;
         discover.IsEnabled = enabled;
     }
 
@@ -248,15 +263,23 @@ internal sealed class CameraForm : Form
         SetConnectionEnabled(false);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var destination = profileTarget.SelectedIndex;
         try
         {
             using var client = new Onvif(testedHost, username.Text.Trim(), password.Password);
             var selected = await client.Stream(media, profile, timeout.Token);
-            url.Text = selected.Stream;
-            source.Text = selected.SourceToken;
-            if (Recorder.AdvertisedChannel(new Uri(selected.Stream), new Uri(testedHost).Host) is int channel)
-                recorderChannel = channel;
-            if (!existing && string.IsNullOrWhiteSpace(name.Text)) name.Text = selected.Name;
+            switch (destination)
+            {
+                case 1: mainUrl.Text = selected.Stream; break;
+                case 2: subUrl.Text = selected.Stream; break;
+                default:
+                    url.Text = selected.Stream;
+                    source.Text = selected.SourceToken;
+                    if (Recorder.AdvertisedChannel(new Uri(selected.Stream), new Uri(testedHost).Host) is int channel)
+                        recorderChannel = channel;
+                    if (!existing && string.IsNullOrWhiteSpace(name.Text)) name.Text = selected.Name;
+                    break;
+            }
             Feedback.Text = "RTSP URL loaded. Save to start the stream.";
         }
         catch (Exception e) when (e is IOException or HttpRequestException or ArgumentException or OperationCanceledException or System.Xml.XmlException)
@@ -270,13 +293,18 @@ internal sealed class CameraForm : Form
         var stream = DeviceAddress.Parse(url.Text.Trim(), "rtsp", "rtsps");
         if (string.IsNullOrWhiteSpace(name.Text) || stream is null)
         { Feedback.Text = "Enter a camera name and a valid RTSP URL."; return; }
+        var main = DeviceAddress.Parse(mainUrl.Text.Trim(), "rtsp", "rtsps");
+        var sub = DeviceAddress.Parse(subUrl.Text.Trim(), "rtsp", "rtsps");
+        if (!string.IsNullOrWhiteSpace(mainUrl.Text) && main is null || !string.IsNullOrWhiteSpace(subUrl.Text) && sub is null)
+        { Feedback.Text = "Enter valid RTSP URLs for the optional Main and Sub streams."; return; }
         if (!int.TryParse(delay.Text, out var milliseconds) || milliseconds is < 0 or > 2000)
         { Feedback.Text = "Enter a delay from 0 to 2000 milliseconds."; return; }
         try
         {
             var device = string.IsNullOrWhiteSpace(address.Text) ? "" : Onvif.DeviceUrl(address.Text.Trim());
             var selected = new Camera(id, name.Text.Trim(), stream.AbsoluteUri, device, username.Text.Trim(), password.Password,
-                source.Text.Trim(), record.IsChecked == true, milliseconds, recorderChannel);
+                source.Text.Trim(), record.IsChecked == true, milliseconds, recorderChannel,
+                main?.AbsoluteUri ?? "", sub?.AbsoluteUri ?? "", previous?.DetectionCrop, previous?.Tripwire);
             if (previous is not null && selected.SourceToken == previous.SourceToken &&
                 (Recorder.Channel(selected) != Recorder.Channel(previous) || !device.Equals(previous.Onvif, StringComparison.OrdinalIgnoreCase)))
                 selected = selected with { SourceToken = "" };
@@ -301,8 +329,15 @@ internal sealed class SettingsForm : Form
     public string Archive { get; private set; } = "";
     public StoragePolicy Quota { get; private set; } = new();
     public int RecorderOffset { get; private set; }
+    public string AiModel { get; private set; } = "";
+    public string RfDetrModel { get; private set; } = "";
+    public DetectionModelKind AiDetector { get; private set; }
+    public IObjectDetectionModel? PreparedModel { get; private set; }
+    public int AiFramesPerSecond { get; private set; }
+    public double AiConfidence { get; private set; } = 0.5;
 
-    public SettingsForm(Window owner, Settings settings) : base(owner, "Settings")
+    public SettingsForm(Window owner, Settings settings, bool requireAiModel = false)
+        : base(owner, requireAiModel ? "Set up AI Detection" : "Settings")
     {
         Section("Video engine");
         var ffmpeg = Field("_FFmpeg executable (optional if on PATH)", settings.Ffmpeg);
@@ -311,6 +346,75 @@ internal sealed class SettingsForm : Form
             var picker = new OpenFileDialog { Filter = "FFmpeg executable|ffmpeg.exe", CheckFileExists = true };
             if (picker.ShowDialog(this) == true) ffmpeg.Text = picker.FileName;
         }));
+        Section("AI Detection");
+        var detector = Label("Detection Model", new ComboBox
+        {
+            ItemsSource = new[] { "YOLO26n", "RF-DETR" },
+            SelectedIndex = settings.AiDetector == DetectionModelKind.RfDetr ? 1 : 0
+        });
+        DetectionModelKind SelectedDetector() =>
+            detector.SelectedIndex == 1 ? DetectionModelKind.RfDetr : DetectionModelKind.Yolo26n;
+        var modelPaths = new Dictionary<DetectionModelKind, string>
+        {
+            [DetectionModelKind.Yolo26n] = settings.ResolveAiModel(kind: DetectionModelKind.Yolo26n) ?? settings.AiModel,
+            [DetectionModelKind.RfDetr] = settings.ResolveAiModel(kind: DetectionModelKind.RfDetr) ?? settings.RfDetrModel
+        };
+        var aiModel = Field("Local ONNX model", modelPaths[SelectedDetector()]);
+        aiModel.IsReadOnly = true;
+        detector.SelectionChanged += (_, _) => aiModel.Text = modelPaths[SelectedDetector()];
+        var aiRate = Field("Target FPS per camera (1–20)", settings.AiFramesPerSecond.ToString(CultureInfo.InvariantCulture));
+        var aiThreshold = Math.Clamp(settings.AiConfidence, 0.1, 1);
+        var threshold = new Slider
+        {
+            Minimum = 0.1,
+            Maximum = 1,
+            SmallChange = 0.1,
+            LargeChange = 0.5,
+            TickFrequency = 0.1,
+            IsSnapToTickEnabled = true,
+            Value = aiThreshold,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        var thresholdCaption = new TextBlock
+        {
+            Text = FormattableString.Invariant($"Detection threshold: {aiThreshold:0.0}"),
+            Foreground = Theme("Mut"),
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        threshold.ValueChanged += (_, _) => thresholdCaption.Text =
+            FormattableString.Invariant($"Detection threshold: {threshold.Value:0.0}");
+        Fields.Children.Add(new StackPanel { Margin = new Thickness(0, 6, 0, 0),
+            Children = { new TextBlock { Text = "Minimum confidence (0.1–1.0)", Foreground = Theme("Text"),
+                TextWrapping = TextWrapping.Wrap }, threshold, thresholdCaption } });
+        var checkingModel = false;
+        var checkingRetention = false;
+        var chooseModel = Action("Choose ONNX model", async () =>
+        {
+            if (checkingModel || checkingRetention) return;
+            var picker = new OpenFileDialog { Filter = "ONNX model|*.onnx", CheckFileExists = true };
+            if (picker.ShowDialog(this) != true) return;
+            var kind = SelectedDetector();
+            checkingModel = true;
+            detector.IsEnabled = false;
+            Feedback.Text = "Validating the model…";
+            try
+            {
+                using var model = await Task.Run(() => DetectionModels.Open(kind, picker.FileName));
+                if (!IsVisible) return;
+                aiModel.Text = modelPaths[kind] = picker.FileName;
+                Feedback.Text = "Model ready.";
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            { Feedback.Text = error is InvalidDataException ? error.Message : "Could not open the selected model."; }
+            finally
+            {
+                checkingModel = false;
+                detector.IsEnabled = true;
+            }
+        });
+        Fields.Children.Add(chooseModel);
+        if (requireAiModel)
+            Loaded += (_, _) => chooseModel.Focus();
         Section("Local recordings");
         var archive = Field("_Archive folder", settings.Archive);
         Fields.Children.Add(Action("Choose archive folder", () =>
@@ -339,10 +443,17 @@ internal sealed class SettingsForm : Form
         Section("Recorder playback");
         var clock = Field("Recorder _UTC offset in minutes (for example 420 for +07:00)",
             settings.RecorderOffsetMinutes.ToString(CultureInfo.InvariantCulture));
-        var checkingRetention = false;
-        Footer("Save settings", async () =>
+        Footer(requireAiModel ? "Save and enable AI" : "Save settings", async () =>
         {
-            if (checkingRetention) return;
+            if (checkingRetention || checkingModel) return;
+            var kind = SelectedDetector();
+            var next = settings with { AiDetector = kind, AiModel = modelPaths[DetectionModelKind.Yolo26n],
+                RfDetrModel = modelPaths[DetectionModelKind.RfDetr] };
+            var modelChanged = kind != settings.AiDetector ||
+                !string.Equals(next.ResolveAiModel(), settings.ResolveAiModel(), StringComparison.OrdinalIgnoreCase);
+            var modelPath = next.ResolveAiModel();
+            if ((requireAiModel || settings.AiEnabled && modelChanged || kind != settings.AiDetector) && modelPath is null)
+            { Feedback.Text = "Choose an available ONNX file for the selected detector."; return; }
             var engine = ffmpeg.Text.Trim();
             var location = archive.Text.Trim();
             if (engine.Length > 0 && (!Path.IsPathFullyQualified(engine) ||
@@ -359,11 +470,14 @@ internal sealed class SettingsForm : Form
             { Feedback.Text = "Enter 0 to keep recordings, or 1 to 3650 days."; return; }
             if (!int.TryParse(clock.Text, out var offset) || offset is < -840 or > 840)
             { Feedback.Text = "Enter a UTC offset between -840 and 840 minutes."; return; }
+            if (!int.TryParse(aiRate.Text, out var rate) || rate is < 1 or > 20)
+            { Feedback.Text = "Enter an AI detection rate from 1 to 20 FPS per camera."; return; }
             if (days > 0 && (days != settings.Storage.KeepDays || !settings.Storage.EndBasedRetentionConfirmed ||
                 !location.Equals(settings.Archive, StringComparison.OrdinalIgnoreCase)))
             {
                 RetentionPreview pending;
                 checkingRetention = true;
+                detector.IsEnabled = false;
                 Feedback.Text = "Calculating recordings past the retention date…";
                 try
                 {
@@ -374,7 +488,11 @@ internal sealed class SettingsForm : Form
                     Feedback.Text = "Retention preview failed. Check the archive folder.";
                     return;
                 }
-                finally { checkingRetention = false; }
+                finally
+                {
+                    checkingRetention = false;
+                    detector.IsEnabled = true;
+                }
                 if (!IsVisible) return;
                 var size = FormattableString.Invariant($"{pending.Bytes / (double)(1 << 20):F1} MiB");
                 if (MessageBox.Show(this,
@@ -388,7 +506,31 @@ internal sealed class SettingsForm : Form
                 }
             }
             Quota = new StoragePolicy(limit, days, days > 0);
+            if (modelPath is not null && (requireAiModel || modelChanged))
+            {
+                checkingModel = true;
+                detector.IsEnabled = false;
+                Feedback.Text = "Loading the selected detector…";
+                try
+                {
+                    var model = await Task.Run(() => DetectionModels.Open(kind, modelPath));
+                    if (!IsVisible) { model.Dispose(); return; }
+                    PreparedModel = model;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+                { Feedback.Text = error.Message; return; }
+                finally
+                {
+                    checkingModel = false;
+                    detector.IsEnabled = true;
+                }
+            }
             RecorderOffset = offset;
+            AiDetector = kind;
+            AiModel = next.AiModel;
+            RfDetrModel = next.RfDetrModel;
+            AiFramesPerSecond = rate;
+            AiConfidence = Math.Round(Math.Clamp(threshold.Value, 0.1, 1), 1);
             Ffmpeg = engine; Archive = location; DialogResult = true;
         });
     }

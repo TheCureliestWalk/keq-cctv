@@ -116,4 +116,8 @@ await IntegrationChecks.VerifyOnvif(Check);
 await RecorderChecks.Run(Check);
 
 await PlanChecks.Run(Check);
+await EventRecorderChecks.Run(Check);
+DetectionChecks.Run(Check);
+TripwireChecks.Run(Check);
+await CropInputChecks.Run(Check);
 await AccessChecks.Run(Check);

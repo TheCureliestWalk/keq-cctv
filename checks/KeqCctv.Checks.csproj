@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/KeqCctv/Archive.cs" Link="Archive.cs"/>
+    <Compile Include="../src/KeqCctv/EventArchive.cs" Link="EventArchive.cs" />
+    <Compile Include="../src/KeqCctv/EventRecorder.cs" Link="EventRecorder.cs" />
     <Compile Include="../src/KeqCctv/MediaEngine.cs" Link="MediaEngine.cs"/>
     <Compile Include="../src/KeqCctv/Onvif.cs" Link="Onvif.cs"/>
     <Compile Include="../src/KeqCctv/Settings.cs" Link="Settings.cs"/>
@@ -15,5 +17,15 @@
     <Compile Include="../src/KeqCctv/Diagnostics.cs" Link="Diagnostics.cs" />
     <Compile Include="../src/KeqCctv/EventHistory.cs" Link="EventHistory.cs" />
     <Compile Include="../src/KeqCctv/DeviceAccess.cs" Link="DeviceAccess.cs" />
+    <Compile Include="../src/KeqCctv/YoloPersonModel.cs" Link="YoloPersonModel.cs" />
+    <Compile Include="../src/KeqCctv/DetectionGeometry.cs" Link="DetectionGeometry.cs" />
+    <Compile Include="../src/KeqCctv/DetectionModels.cs" Link="DetectionModels.cs" />
+    <Compile Include="../src/KeqCctv/RfDetrModel.cs" Link="RfDetrModel.cs" />
+    <Compile Include="../src/KeqCctv/TripwireTracker.cs" Link="TripwireTracker.cs" />
+    <Compile Include="../src/KeqCctv/ConfigStore.cs" Link="ConfigStore.cs" />
+    <Compile Include="../src/KeqCctv/PersonDetection.cs" Link="PersonDetection.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.10" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
   </ItemGroup>
 </Project>

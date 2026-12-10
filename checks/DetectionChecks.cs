@@ -1,0 +1,95 @@
+using KeqCctv;
+
+internal static class DetectionChecks
+{
+    public static void Run(Action<bool, string> check)
+    {
+        var area = new VideoFrameArea(80, 0, 480, 360);
+        var letterbox = new DetectionLetterbox(area, 640, 640);
+        float[] endToEnd = [160, 200, 480, 440, 0.8f, 0, 160, 200, 480, 440, 0.9f, 1,
+            0, 0, 640, 79, 0.9f, 0, 160, 200, 480, 440, 0.1f, 0];
+        var boxes = YoloPersonModel.ReadBoxes(endToEnd, [1, 4, 6], letterbox);
+        check(boxes.Count == 2 && boxes[0] == new DetectionBox(0.3125, 0.25, 0.375, 0.5, 1, 0.9f, "bicycle") &&
+            boxes[1] == new DetectionBox(0.3125, 0.25, 0.375, 0.5, 0, 0.8f),
+            "YOLO end-to-end retains object classes, skips padding and low confidence, and maps boxes into the display frame");
+
+        const int anchors = 4;
+        var raw = new float[84 * anchors];
+        raw[0] = raw[1] = raw[2] = raw[3] = 320;
+        raw[anchors] = raw[anchors + 1] = raw[anchors + 2] = raw[anchors + 3] = 320;
+        raw[2 * anchors] = raw[2 * anchors + 1] = raw[2 * anchors + 2] = raw[2 * anchors + 3] = 320;
+        raw[3 * anchors] = raw[3 * anchors + 1] = raw[3 * anchors + 2] = raw[3 * anchors + 3] = 240;
+        raw[4 * anchors] = 0.9f;
+        raw[4 * anchors + 1] = 0.8f;
+        raw[4 * anchors + 2] = 0.6f;
+        raw[5 * anchors + 2] = 0.7f;
+        raw[6 * anchors + 2] = 0.95f;
+        raw[4 * anchors + 3] = 0.1f;
+        boxes = YoloPersonModel.ReadBoxes(raw, [1, 84, anchors], letterbox);
+        check(boxes.Count == 2 && boxes[0] == new DetectionBox(0.3125, 0.25, 0.375, 0.5, 2, 0.95f, "car") &&
+            boxes[1] == new DetectionBox(0.3125, 0.25, 0.375, 0.5, 0, 0.9f),
+            "YOLO raw output reads both box coordinates and the best COCO class score and suppresses same-class overlap");
+
+        var frame = new byte[MediaEngine.Stride * MediaEngine.Height];
+        for (var offset = 0; offset < frame.Length; offset += 3)
+        {
+            frame[offset] = 32;
+            frame[offset + 1] = 64;
+            frame[offset + 2] = 128;
+        }
+        var rgb = new float[3 * 640 * 640];
+        letterbox.Prepare(frame, rgb);
+        const int plane = 640 * 640;
+        check(Math.Abs(rgb[0] - 114f / 255) < 1e-6 &&
+            Math.Abs(rgb[plane / 2] - 128f / 255) < 1e-6 &&
+            Math.Abs(rgb[plane + plane / 2] - 64f / 255) < 1e-6 &&
+            Math.Abs(rgb[2 * plane + plane / 2] - 32f / 255) < 1e-6,
+            "YOLO input uses 114 letterbox padding and normalized planar RGB");
+
+        check(MediaEngine.ParseVideoArea("[Parsed_showinfo_2 @ 000001] n:   1 pts: 9000 pts_time:0.1 fmt:yuv420p sar:1/1 s:480x360 i:P",
+                out var frameIndex, out var parsedArea) && frameIndex == 1 && parsedArea == area,
+            "video geometry uses the FFmpeg frame index and preserves pillarbox dimensions");
+
+        CheckRfDetr(check);
+    }
+
+    private static void CheckRfDetr(Action<bool, string> check)
+    {
+        var area = new VideoFrameArea(80, 30, 480, 300);
+        float[] coordinates = [0.5f, 0.5f, 0.5f, 0.5f, 0.0625f, 0.25f, 0.25f, 0.5f,
+            0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f];
+        var logits = new float[4 * 91];
+        Array.Fill(logits, -10f);
+        logits[0] = 20f;
+        logits[1] = 2f;
+        logits[91 + 3] = 1f;
+        logits[2 * 91 + 90] = 3f;
+        logits[3 * 91 + 1] = 0.2f;
+        logits[3 * 91 + 12] = 15f;
+        var boxes = RfDetrModel.ReadBoxes(coordinates, logits, area, 0.7);
+        check(boxes.Count == 3 && boxes[0].ClassId == 79 && boxes[0].Label == "toothbrush" &&
+            boxes[1].ClassId == 0 && boxes[1].Label == "person" &&
+            Math.Abs(boxes[1].Score - 0.88079708) < 1e-6 && boxes[2].ClassId == 2 && boxes[2].Label == "car" &&
+            Math.Abs(boxes[2].Score - 0.73105858) < 1e-6,
+            "RF-DETR applies sigmoid, maps sparse COCO classes, and discards unused slots and low scores");
+        check(boxes.Count == 3 && boxes[1].X == 0.3125 && Math.Abs(boxes[1].Y - 105d / 360) < 1e-8 &&
+            boxes[1].Width == 0.375 && Math.Abs(boxes[1].Height - 150d / 360) < 1e-8 &&
+            boxes[2].X == 0.125 && boxes[2].Width == 0.140625,
+            "RF-DETR maps center-format boxes through the source area and clips against its edges");
+
+        var frame = new byte[MediaEngine.Stride * MediaEngine.Height];
+        var offset = area.Y * MediaEngine.Stride + area.X * 3;
+        frame[offset] = 32;
+        frame[offset + 1] = 64;
+        frame[offset + 2] = 128;
+        frame[offset + 3] = 64;
+        frame[offset + 4] = 128;
+        frame[offset + 5] = 255;
+        Span<float> rgb = stackalloc float[3];
+        RfDetrModel.Prepare(frame, new VideoFrameArea(area.X, area.Y, 2, 1), 1, 1, rgb);
+        check(Math.Abs(rgb[0] - (191.5f / 255 - 0.485f) / 0.229f) < 1e-6 &&
+            Math.Abs(rgb[1] - (96f / 255 - 0.456f) / 0.224f) < 1e-6 &&
+            Math.Abs(rgb[2] - (48f / 255 - 0.406f) / 0.225f) < 1e-6,
+            "RF-DETR resizes the source area using half-pixel bilinear sampling and ImageNet RGB normalization");
+    }
+}

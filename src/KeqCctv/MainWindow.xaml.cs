@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer seek;
     private bool playback, updating, ready, loading, importing, closing, stopped;
     private int layout = 4, page;
+    private (int Layout, int Page)? layoutBeforeFocus;
     private string? eventFilter;
     private bool? eventsOpen;
     private Line? playhead;
@@ -51,7 +52,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         RecorderButton.ToolTip = $"{DefaultRecorder.Host} / {DefaultRecorder.Username}";
         try { if (!smokeTest) settings = Settings.Load(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or System.Text.Json.JsonException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or
+            System.Text.Json.JsonException or Microsoft.Data.Sqlite.SqliteException)
         { configNote = "The saved settings could not be opened. Check the Windows account and configuration file."; }
         archive = new Archive(settings.Archive, settings.Storage);
         try { if (!smokeTest) alarms = archive.ReadAlarms().ToList(); }
@@ -88,7 +90,7 @@ public partial class MainWindow : Window
     }
     private int Pages => Math.Max(1, (settings.Cameras.Count + layout - 1) / layout);
 
-    private void RestartInputs()
+    private void RestartInputs(IObjectDetectionModel? preparedModel = null)
     {
         _ = StopInputs();
         listeners.Clear();
@@ -104,6 +106,8 @@ public partial class MainWindow : Window
         ffmpeg = MediaEngine.Locate(settings.Ffmpeg);
         EngineStatus.Text = ffmpeg is null ? "Video engine unavailable" : "Video engine ready";
         EngineStatus.Foreground = Theme(ffmpeg is null ? "Accent" : "Online");
+        StartEventRecorders();
+        StartDetection(preparedModel);
         foreach (var camera in settings.Cameras)
         {
             if (ffmpeg is not null && (!playback || camera.Record)) captures[camera.Id] = new Capture(camera, ffmpeg, currentArchive);
@@ -124,6 +128,9 @@ public partial class MainWindow : Window
         var old = eventLifetime;
         eventLifetime = new CancellationTokenSource();
         var closing = new List<Task> { old.CancelAsync().ContinueWith(_ => old.Dispose(), TaskScheduler.Default) };
+        closing.Add(StopDetection());
+        closing.AddRange(eventRecorders.Values.Select(recorder => recorder.Stop()));
+        eventRecorders.Clear();
         StopPlayers();
         closing.AddRange(captures.Values.Select(c => c.Stop()));
         captures.Clear();
@@ -183,17 +190,8 @@ public partial class MainWindow : Window
                             notice.SourceToken, notice.EventId, notice.State);
                         _ = Dispatcher.InvokeAsync(() =>
                         {
-                            if (token.IsCancellationRequested || !eventHistory.Accept(alarm, DateTimeOffset.UtcNow)) return;
-                            listeners[camera.Id] = "Event received";
-                            alarms.Insert(0, alarm);
-                            if (alarms.Count > 2000) alarms.RemoveAt(alarms.Count - 1);
-                            RefreshEvents();
-                            _ = Task.Run(() =>
-                            {
-                                try { destination.AddAlarm(alarm); }
-                                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                                { _ = Dispatcher.BeginInvoke(() => Status.Text = "An event could not be saved to the archive."); }
-                            });
+                            if (!token.IsCancellationRequested && PublishAlarm(alarm, destination))
+                                listeners[camera.Id] = "Event received";
                         });
                     }, token);
             }
@@ -251,11 +249,20 @@ public partial class MainWindow : Window
             if (camera is not null)
             {
                 tiles[camera.Id] = tile;
-                tile.Root.MouseLeftButtonUp += (_, _) =>
+                tile.Root.MouseLeftButtonDown += (_, e) =>
                 {
-                    if (!CameraList.Items.Contains(camera)) CameraSearch.Clear();
-                    CameraList.SelectedItem = camera;
+                    if (e.ClickCount == 2)
+                    {
+                        ToggleCameraFocus(camera);
+                        e.Handled = true;
+                    }
+                    else if (e.ClickCount == 1) SelectCameraTile(camera);
                 };
+                tile.AddCaptureMenu(async () => await CaptureCameraAsync(camera, tile),
+                    tileImagePresets.GetValueOrDefault(camera.Id), preset => tileImagePresets[camera.Id] = preset);
+                var doorway = new MenuItem { Header = "Detection Area and Tripwire…" };
+                doorway.Click += (_, _) => EditDetectionArea(camera, tile);
+                tile.Root.ContextMenu.Items.Add(doorway);
             }
         }
         Highlight();
@@ -278,9 +285,13 @@ public partial class MainWindow : Window
             playback ? $"{settings.Cameras.Count} camera channels" : $"{online} online  /  {settings.Cameras.Count} configured";
         var listening = listeners.Values.Count(s => s is "Listening" or "Event received");
         var selected = CameraList.SelectedItem as Camera;
-        EventStatus.Text = selected is not null && listeners.TryGetValue(selected.Id, out var status)
+        var eventStatus = selected is not null && listeners.TryGetValue(selected.Id, out var status)
             ? $"{selected.Name} · {status}" : listeners.Count == 0 ? "Add an ONVIF source for device events."
             : $"{listening} / {listeners.Count} sources listening";
+        if (selected is not null && eventRecorders.TryGetValue(selected.Id, out var recorder))
+            eventStatus += $"\n{recorder.Status}";
+        EventStatus.Text = eventStatus;
+        UpdateDetectionSummary();
 
         foreach (var (id, capture) in captures)
         {
@@ -289,8 +300,8 @@ public partial class MainWindow : Window
             var cutoff = Stopwatch.GetTimestamp() - delay;
             using var current = capture.Frames.Take(cutoff);
             if (playback || !tiles.TryGetValue(id, out var tile)) continue;
-            tile.SetStatus(capture.Status, !capture.Status.StartsWith("Live", StringComparison.Ordinal));
-            if (current is not null) tile.Show(current);
+            tile.SetLiveFrame(capture.Status, current, cutoff);
+            RenderDetection(id, tile, current);
         }
         if (!playback)
         {
@@ -575,11 +586,11 @@ public partial class MainWindow : Window
         EventEmpty.Visibility = list.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private bool Save(Settings next)
+    private bool Save(Settings next, IObjectDetectionModel? preparedModel = null, bool detectionOnly = false)
     {
         try
         {
-            next.Save();
+            if (!testSession) next.Save();
             var archiveChanged = !next.Archive.Equals(settings.Archive, StringComparison.OrdinalIgnoreCase);
             var quotaChanged = next.Storage != settings.Storage;
             settings = next;
@@ -594,13 +605,16 @@ public partial class MainWindow : Window
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { alarms = []; }
             }
             if (archiveChanged) eventHistory.Load(alarms, DateTimeOffset.UtcNow);
-            RestartInputs();
+            if (detectionOnly) StartDetection(preparedModel);
+            else RestartInputs(preparedModel);
+            preparedModel = null;
             RefreshEvents();
             lastRefresh = 0;
             return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or Microsoft.Data.Sqlite.SqliteException)
         { Status.Text = "Could not save settings to this Windows account."; return false; }
+        finally { preparedModel?.Dispose(); }
     }
 
     private void CameraDialog(Camera? old, string? recorderPassword = null)
@@ -618,6 +632,12 @@ public partial class MainWindow : Window
                 var access = DeviceAccess.Shared;
                 access.RequireTestAfterEdit(AccessKey.Rtsp(new Uri(DeviceAddress.Stream(old))),
                     AccessKey.Rtsp(new Uri(DeviceAddress.Stream(camera))));
+                foreach (var sub in new[] { false, true })
+                    if (DeviceAddress.CameraStream(old, sub) is { } previousStream &&
+                        DeviceAddress.CameraStream(camera, sub) is { } nextStream)
+                        access.RequireTestAfterEdit(
+                            AccessKey.Rtsp(new Uri(DeviceAddress.Stream(old with { Stream = previousStream }))),
+                            AccessKey.Rtsp(new Uri(DeviceAddress.Stream(camera with { Stream = nextStream }))));
                 access.RequireTestAfterEdit(AccessKey.Onvif(old), AccessKey.Onvif(camera));
                 access.RequireTestAfterEdit(AccessKey.Index(old), AccessKey.Index(camera));
             }
@@ -652,21 +672,71 @@ public partial class MainWindow : Window
         var target = settings.Cameras.IndexOf(camera) / layout;
         if (target != page) { page = target; RebuildWall(); } else Highlight();
     }
-    private void Settings_Click(object sender, RoutedEventArgs e)
+    private void Settings_Click(object sender, RoutedEventArgs e) => EditSettings();
+
+    private void EditSettings(bool enableAi = false)
     {
-        var dialog = new SettingsForm(this, settings);
-        if (dialog.ShowDialog() == true && Save(settings with { Ffmpeg = dialog.Ffmpeg, Archive = dialog.Archive,
-                Quota = dialog.Quota, RecorderOffsetMinutes = dialog.RecorderOffset }))
-            RebuildWall();
+        var dialog = new SettingsForm(this, settings, requireAiModel: enableAi);
+        if (dialog.ShowDialog() != true) return;
+        var detectionOnly = dialog.Ffmpeg == settings.Ffmpeg && dialog.Archive == settings.Archive &&
+            dialog.Quota == settings.Quota && dialog.RecorderOffset == settings.RecorderOffsetMinutes;
+        if (Save(settings with { Ffmpeg = dialog.Ffmpeg, Archive = dialog.Archive,
+                Quota = dialog.Quota, RecorderOffsetMinutes = dialog.RecorderOffset, AiModel = dialog.AiModel,
+                AiFramesPerSecond = dialog.AiFramesPerSecond, AiConfidence = dialog.AiConfidence,
+                AiEnabled = enableAi || settings.AiEnabled, AiDetector = dialog.AiDetector, RfDetrModel = dialog.RfDetrModel },
+                dialog.PreparedModel, detectionOnly) && !detectionOnly) RebuildWall();
     }
     private void Layout_Click(object sender, RoutedEventArgs e)
     {
         var first = CameraList.SelectedItem is Camera camera && tiles.ContainsKey(camera.Id)
             ? settings.Cameras.IndexOf(camera) : page * layout;
+        layoutBeforeFocus = null;
         layout = int.Parse((string)((Button)sender).Tag, CultureInfo.InvariantCulture);
         page = first / layout;
         RebuildWall();
     }
+
+    private void SelectCameraTile(Camera camera)
+    {
+        if (!CameraList.Items.Contains(camera)) CameraSearch.Clear();
+        CameraList.SelectedItem = camera;
+    }
+
+    private void ToggleCameraFocus(Camera camera)
+    {
+        if (layoutBeforeFocus is { } previous)
+        {
+            (layout, page) = previous;
+            layoutBeforeFocus = null;
+        }
+        else
+        {
+            if (layout == 1) return;
+            SelectCameraTile(camera);
+            layoutBeforeFocus = (layout, page);
+            layout = 1;
+            page = settings.Cameras.IndexOf(camera);
+        }
+        RebuildWall();
+    }
+
+    private async Task CaptureCameraAsync(Camera camera, Tile tile)
+    {
+        var takenAt = DateTimeOffset.Now;
+        if (tile.Snapshot() is not { } frame) return;
+        try
+        {
+            var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments,
+                Environment.SpecialFolderOption.DoNotVerify);
+            var path = await Task.Run(() => CameraSnapshot.Save(frame, documents, camera.Name, takenAt));
+            Status.Text = $"Snapshot saved to {path}";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            Status.Text = "Could not save the snapshot to Documents. Check folder access and free space.";
+        }
+    }
+
     private void Previous_Click(object sender, RoutedEventArgs e) { if (page > 0) { page--; RebuildWall(); } }
     private void Next_Click(object sender, RoutedEventArgs e) { if (page + 1 < Pages) { page++; RebuildWall(); } }
     private void Live_Click(object sender, RoutedEventArgs e) => SetMode(false);
@@ -728,12 +798,17 @@ public partial class MainWindow : Window
 
     private void EventList_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || EventList.SelectedItem is not EventRow) return;
-        JumpToEvent();
+        if (e.Key != Key.Enter || EventList.SelectedItem is not EventRow row) return;
+        OpenEventClip(row);
         e.Handled = true;
     }
     private void Event_Click(object sender, RoutedEventArgs e) => JumpToEvent();
-    private void Event_DoubleClick(object sender, MouseButtonEventArgs e) => JumpToEvent();
+    private void Event_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source &&
+            ItemsControl.ContainerFromElement(EventList, source) is ListBoxItem { Content: EventRow row })
+            OpenEventClip(row);
+    }
     private void JumpToEvent()
     {
         if (EventList.SelectedItem is not EventRow row) { Status.Text = "Select an event to jump to its time."; return; }
@@ -779,7 +854,7 @@ public partial class MainWindow : Window
 
     private sealed record EventRow(Alarm Alarm, string Camera)
     {
-        public string Kind => Alarm.Kind;
+        public string Kind => Alarm.DisplayKind;
         public string Time => Alarm.DisplayTime;
         public string Details =>
             $"{Alarm.Topic}\nSource: {(string.IsNullOrEmpty(Alarm.SourceToken) ? "Unavailable" : Alarm.SourceToken)}" +
@@ -789,15 +864,25 @@ public partial class MainWindow : Window
     private sealed class Tile
     {
         public Border Root { get; }
-        private readonly Image image = new() { Stretch = Stretch.Uniform };
+        private readonly TileVideoSurface video;
         private readonly TextBlock message = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
             FontSize = 12, Margin = new Thickness(6, 8, 6, 0) };
         private readonly TextBlock status = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly TextBlock aiStatus = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly Border aiCaption;
         private readonly Ellipse stateLight = new() { Width = 6, Height = 6, Margin = new Thickness(0, 0, 6, 0) };
         private readonly StackPanel placeholder;
         private readonly Brush idle = (Brush)Application.Current.FindResource("Mut");
         private readonly Brush running = (Brush)Application.Current.FindResource("Online");
+        private readonly Brush danger = (Brush)Application.Current.FindResource("Danger");
+        private MenuItem? captureItem;
         private WriteableBitmap? bitmap;
+        private WriteableBitmap? processedBitmap;
+        private TileImageProcessor? imageProcessor;
+        private byte[]? retainedPixels;
+        private TileImagePreset imagePreset;
+        private long? lastLiveFrame;
+        private VideoFrameArea? videoArea;
 
         public Tile(string? name, string initialStatus)
         {
@@ -807,7 +892,12 @@ public partial class MainWindow : Window
             var grid = new Grid();
             grid.RowDefinitions.Add(new RowDefinition());
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.Children.Add(image);
+            video = new TileVideoSurface(running);
+            grid.Children.Add(video);
+            Root.MouseWheel += (_, e) =>
+            {
+                if (video.ZoomAt(e.GetPosition(video), e.Delta)) e.Handled = true;
+            };
             message.Foreground = idle;
             message.Text = initialStatus;
             placeholder = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -816,6 +906,20 @@ public partial class MainWindow : Window
                 Opacity = .68, HorizontalAlignment = HorizontalAlignment.Center });
             placeholder.Children.Add(message);
             grid.Children.Add(placeholder);
+            aiStatus.Foreground = (Brush)app.FindResource("Text");
+            aiCaption = new Border
+            {
+                Background = (Brush)app.FindResource("Panel"),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 3, 6, 3),
+                Margin = new Thickness(6),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false,
+                Child = aiStatus
+            };
+            grid.Children.Add(aiCaption);
             if (name is not null)
             {
                 var edge = new Border { Background = (Brush)app.FindResource("Panel"), BorderBrush = (Brush)app.FindResource("Line"),
@@ -838,11 +942,82 @@ public partial class MainWindow : Window
             Root.Child = grid;
         }
 
+        public void AddCaptureMenu(Func<Task> capture, TileImagePreset preset = TileImagePreset.Default,
+            Action<TileImagePreset>? presetChanged = null)
+        {
+            var app = Application.Current;
+            captureItem = new MenuItem
+            {
+                Header = "Capture",
+                Icon = new System.Windows.Shapes.Path
+                {
+                    Data = (Geometry)app.FindResource("IconCamera"),
+                    Style = (Style)app.FindResource("Glyph")
+                },
+                IsEnabled = ShowingVideo
+            };
+            captureItem.Click += async (_, _) => await capture();
+
+            imagePreset = preset;
+            var processing = new MenuItem { Header = "Image Processing" };
+            AddPreset("Default", TileImagePreset.Default);
+            AddPreset("Grayscale", TileImagePreset.Grayscale);
+            AddPreset("Otsu Threshold", TileImagePreset.OtsuThreshold);
+            AddPreset("Adaptive Threshold", TileImagePreset.AdaptiveThreshold);
+            AddPreset("Contrast Enhancement", TileImagePreset.ContrastEnhancement);
+            AddPreset("Sharpen", TileImagePreset.Sharpen);
+            AddPreset("Edge Detection", TileImagePreset.EdgeDetection);
+            Root.ContextMenu = new ContextMenu { Items = { captureItem, processing } };
+
+            void AddPreset(string label, TileImagePreset choice)
+            {
+                var item = new MenuItem { Header = label, IsCheckable = true, IsChecked = choice == imagePreset };
+                item.Click += (_, _) =>
+                {
+                    foreach (MenuItem option in processing.Items) option.IsChecked = ReferenceEquals(option, item);
+                    if (choice == imagePreset) return;
+                    imagePreset = choice;
+                    presetChanged?.Invoke(choice);
+                    RefreshImagePreset();
+                };
+                processing.Items.Add(item);
+            }
+        }
+
+        public void SetDetections(IReadOnlyList<DetectionBox> boxes) => video.SetDetections(boxes);
+
+        public void SetAiStatus(string? text)
+        {
+            aiStatus.Text = text ?? "";
+            aiCaption.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        public void SetLiveFrame(string feedStatus, Frame? frame, long cutoff)
+        {
+            var live = feedStatus.StartsWith("Live", StringComparison.Ordinal);
+            if (!live) SetStatus(feedStatus, true);
+            else if (frame is not null)
+            {
+                Show(frame);
+                lastLiveFrame = frame.Timestamp;
+            }
+
+            if (lastLiveFrame is not { } latest) return;
+            var seconds = (cutoff - latest) / Stopwatch.Frequency;
+            if (seconds >= 1)
+            {
+                status.Text = $"Jitter {seconds} s";
+                status.Foreground = stateLight.Fill = danger;
+            }
+            else if (live) SetStatus("Live", false);
+            status.ToolTip = feedStatus;
+        }
+
         public void SetStatus(string text, bool empty)
         {
             if (empty)
             {
-                if (image.Source is not null || message.Text != text) Reset(text);
+                if (ShowingVideo || message.Text != text) Reset(text);
                 return;
             }
             status.Text = text;
@@ -851,21 +1026,67 @@ public partial class MainWindow : Window
 
         public void Reset(string text)
         {
-            image.Source = null;
+            video.Source = null;
+            if (captureItem is not null) captureItem.IsEnabled = false;
             message.Text = text;
             status.Text = "";
+            status.ToolTip = null;
             status.Foreground = stateLight.Fill = idle;
             placeholder.Visibility = Visibility.Visible;
         }
 
         public void Show(Frame frame)
         {
+            videoArea = frame.VideoArea;
             bitmap ??= new WriteableBitmap(MediaEngine.Width, MediaEngine.Height, 96, 96, PixelFormats.Bgr24, null);
             bitmap.WritePixels(new Int32Rect(0, 0, MediaEngine.Width, MediaEngine.Height), frame.Pixels, MediaEngine.Stride, 0);
-            image.Source = bitmap;
+            if (imagePreset == TileImagePreset.Default) video.Source = bitmap;
+            else ShowProcessed(frame.Pixels);
+            if (captureItem is not null) captureItem.IsEnabled = true;
             placeholder.Visibility = Visibility.Collapsed;
         }
 
-        public bool ShowingVideo => image.Source is not null;
+        private void RefreshImagePreset()
+        {
+            if (!ShowingVideo || bitmap is null) return;
+            if (imagePreset == TileImagePreset.Default)
+            {
+                video.Source = bitmap;
+                return;
+            }
+            retainedPixels ??= new byte[MediaEngine.Stride * MediaEngine.Height];
+            bitmap.CopyPixels(retainedPixels, MediaEngine.Stride, 0);
+            ShowProcessed(retainedPixels);
+        }
+
+        private void ShowProcessed(byte[] pixels)
+        {
+            processedBitmap ??= new WriteableBitmap(MediaEngine.Width, MediaEngine.Height, 96, 96, PixelFormats.Bgr24, null);
+            imageProcessor ??= new TileImageProcessor();
+            processedBitmap.WritePixels(new Int32Rect(0, 0, MediaEngine.Width, MediaEngine.Height),
+                imageProcessor.Apply(pixels, imagePreset), MediaEngine.Stride, 0);
+            video.Source = processedBitmap;
+        }
+
+        public BitmapSource? Snapshot()
+        {
+            if (!ShowingVideo || bitmap is null) return null;
+            var copy = bitmap.Clone();
+            copy.Freeze();
+            return copy;
+        }
+
+        public BitmapSource? DetectionSnapshot()
+        {
+            if (!ShowingVideo || bitmap is null || videoArea is not { Width: > 0, Height: > 0 } area) return null;
+            var image = new CroppedBitmap(bitmap, new Int32Rect(area.X, area.Y, area.Width, area.Height));
+            var pixels = new byte[area.Width * area.Height * 3];
+            image.CopyPixels(pixels, area.Width * 3, 0);
+            var copy = BitmapSource.Create(area.Width, area.Height, 96, 96, PixelFormats.Bgr24, null, pixels, area.Width * 3);
+            copy.Freeze();
+            return copy;
+        }
+
+        public bool ShowingVideo => video.Source is not null;
     }
 }

@@ -176,9 +176,22 @@ public partial class MainWindow
             return;
         }
 
-        var previous = DeviceAccess.Shared.AcceptedReplacements;
-        new DiagnosticsForm(this, settings, ffmpeg).ShowDialog();
-        if (DeviceAccess.Shared.AcceptedReplacements != previous)
+        var access = DeviceAccess.Shared;
+        var previous = access.AcceptedReplacements;
+        var cameras = settings.Cameras.ToList();
+        var tested = cameras.Where(camera => DeviceAddress.Parse(camera.Stream, "rtsp", "rtsps") is not null)
+            .Select(camera => AccessKey.Rtsp(new Uri(DeviceAddress.Stream(camera)))).ToHashSet();
+        foreach (var camera in settings.Cameras)
+        foreach (var sub in new[] { false, true })
+        {
+            if (DeviceAddress.CameraStream(camera, sub) is not { } stream) continue;
+            var paired = camera with { Stream = stream, Onvif = "", SourceToken = "", RecorderChannel = null };
+            var key = AccessKey.Rtsp(new Uri(DeviceAddress.Stream(paired)));
+            if (access.Status(key)?.Failure == AccessFailure.NeedsTest && tested.Add(key))
+                cameras.Add(paired with { Id = Guid.NewGuid(), Name = $"{camera.Name} ({(sub ? "Sub" : "Main")})" });
+        }
+        new DiagnosticsForm(this, settings with { Cameras = cameras }, ffmpeg).ShowDialog();
+        if (access.AcceptedReplacements != previous)
         {
             RestartInputs();
             lastRefresh = 0;

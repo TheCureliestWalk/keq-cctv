@@ -24,6 +24,16 @@ If you see **Login rejected**, edit the affected camera entries, save the correc
 - **PC archive only** lets you review Keq CCTV captures or clips exported from any recorder. Select a camera, choose **Import clip**, and enter the clip's actual start time and UTC offset.
 - Motion and person alerts come from a configured ONVIF event service. Keq CCTV uses the selected event source token or matches the recorder channel advertised in the ONVIF stream URL. An ambiguous channel is flagged instead of being guessed. Person alerts require the device to publish a recognizable person event.
 - **Jump to event** moves the playback time for all visible cameras. Playback schedules decoded frames by presentation time when provided by FFmpeg. The start of NVR playback is an estimate because the recorder can seek to a nearby keyframe. The tile labels approximate timing. Live video uses arrival-time buffering and the per-camera delay setting. Video playback is silent.
+- Double-click a Motion, Person, or doorway crossing event to play its saved Main stream clip in a single-camera player. The player has a seek bar and speeds of 1×, 0.5×, and 0.25×. Each event opens its own window from 10 seconds before to 10 seconds after the event. Overlapping events share footage. Clip preparation waits for late notifications, so a clip may stay pending for about 40 seconds after the last event. Startup and network gaps are shown in partial clips.
+- Cameras with an ONVIF event source or a detection stream maintain a rolling event buffer while Keq CCTV runs. Event clips use the archive limit and optional age-based retention. Open clips are kept until their player closes.
+
+## Zoom, image processing, and AI detection
+
+- Scroll over a camera's video to zoom around the pointer. Scroll out to return to fit-to-tile size. Right-click a tile and use **Image Processing** for a display preset or **Default** to restore the original view. PNG captures and recordings use the source image.
+- In **Settings > Detection Model**, select **YOLO26n** or **RF-DETR** and choose the corresponding local ONNX file. The app discovers `yolo26n.onnx` and `rfdetr-nano.onnx` in `%LOCALAPPDATA%\KeqCctv\Models`. Export YOLO26n with `yolo export model=yolo26n.pt format=onnx nms=False`. For RF-DETR, use the official Nano detection export with FP32 inputs and outputs. [RF-DETR ONNX export](https://rfdetr.roboflow.com/latest/exports/onnx/)
+- Turn on **AI Detection** in the top bar. The starting target is 3 FPS per camera, adjustable from 1 to 20 FPS. When the PC falls short, the app shows the achieved rate. AI stays active while you review recordings.
+- Right-click a live tile and open **Detection Area and Tripwire**. Draw a box around the doorway and its approach to detect from a native Main stream crop. Draw a line across the threshold to log people and cars crossing in either direction. The arrow points in the Entered direction. Use **Reverse Entered and Exited** to swap the directions.
+- Detection normally uses the Sub stream when no crop is set. A main-only camera can use its Main stream for a configured tripwire. The built-in recorder derives its Main and Sub URLs from the channel. Pair profiles with the same field of view to keep boxes aligned when switching streams.
 
 ## PC archive controls
 

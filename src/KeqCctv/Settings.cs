@@ -8,24 +8,40 @@ namespace KeqCctv;
 
 internal sealed record Camera(
     Guid Id, string Name, string Stream, string Onvif, string Username, string Password,
-    string SourceToken, bool Record, int DelayMs, int? RecorderChannel = null);
+    string SourceToken, bool Record, int DelayMs, int? RecorderChannel = null,
+    string MainStream = "", string SubStream = "", DetectionRegion? DetectionCrop = null,
+    TripwireLine? Tripwire = null);
 
 internal sealed record Settings(string Ffmpeg, string Archive, List<Camera> Cameras,
-    StoragePolicy? Quota = null, int RecorderOffsetMinutes = 420)
+    StoragePolicy? Quota = null, int RecorderOffsetMinutes = 420,
+    bool AiEnabled = false, string AiModel = "", int AiFramesPerSecond = 3, double AiConfidence = 0.5,
+    DetectionModelKind AiDetector = DetectionModelKind.Yolo26n, string RfDetrModel = "")
 {
     public static string Home => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KeqCctv");
+    public static string AiModelDirectory => Path.Combine(Home, "Models");
     [System.Text.Json.Serialization.JsonIgnore]
     public StoragePolicy Storage => Quota ?? new StoragePolicy();
-    private static string Config => Path.Combine(Home, "settings.dpapi");
+    public static string Database => Path.Combine(Home, "keq-cctv.db");
     public static Settings Defaults => new("", Path.Combine(Home, "Recordings"), []);
+
+    public string? ResolveAiModel(string? modelDirectory = null, DetectionModelKind? kind = null)
+    {
+        var rfDetr = (kind ?? AiDetector) == DetectionModelKind.RfDetr;
+        var selected = rfDetr ? RfDetrModel : AiModel;
+        var path = string.IsNullOrWhiteSpace(selected)
+            ? Path.Combine(modelDirectory ?? AiModelDirectory, rfDetr ? "rfdetr-nano.onnx" : "yolo26n.onnx")
+            : selected.Trim();
+        return Path.IsPathFullyQualified(path) && File.Exists(path) ? path : null;
+    }
 
     public static Settings Load()
     {
-        return LoadProtected<Settings>(Config) ?? Defaults;
+        return File.Exists(Database) ? ConfigStore.Load(Database) :
+            LoadProtected<Settings>(Path.Combine(Home, "settings.dpapi")) ?? Defaults;
     }
 
-    public void Save() => SaveProtected(Config, this);
+    public void Save() => ConfigStore.Save(Database, this);
 
     internal static T? LoadProtected<T>(string path) where T : class
     {
@@ -49,7 +65,7 @@ internal sealed record Settings(string Ffmpeg, string Archive, List<Camera> Came
         finally { File.Delete(temporary); }
     }
 
-    private static byte[] Protect(byte[] bytes, bool encrypt)
+    internal static byte[] Protect(byte[] bytes, bool encrypt)
     {
         var input = new Blob { Length = bytes.Length, Data = Marshal.AllocHGlobal(bytes.Length) };
         var output = new Blob();
@@ -104,6 +120,25 @@ internal static class DeviceAddress
             UserName = Uri.EscapeDataString(camera.Username),
             Password = Uri.EscapeDataString(camera.Password)
         }.Uri.AbsoluteUri;
+    }
+
+    public static string? DetectionStream(Camera camera) => camera.DetectionCrop is { IsValid: true }
+        ? CameraStream(camera, sub: false)
+        : CameraStream(camera, sub: true) ??
+          (camera.Tripwire is { IsValid: true } ? CameraStream(camera, sub: false) : null);
+
+    public static string? CameraStream(Camera camera, bool sub)
+    {
+        if (Parse(sub ? camera.SubStream : camera.MainStream, "rtsp", "rtsps") is { } configured)
+            return configured.AbsoluteUri;
+        if (Parse(camera.Stream, "rtsp", "rtsps") is not { } live) return null;
+        if (live.Host.Equals(DefaultRecorder.Host, StringComparison.OrdinalIgnoreCase) &&
+            Recorder.Channel(camera) is int channel and >= 1 and <= DefaultRecorder.ChannelCount)
+        {
+            var preset = new Uri(DefaultRecorder.StreamUrl(channel, sub));
+            return new UriBuilder(live) { Path = preset.AbsolutePath, Query = preset.Query }.Uri.AbsoluteUri;
+        }
+        return sub ? null : live.AbsoluteUri;
     }
 }
 internal static class DefaultRecorder

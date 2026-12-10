@@ -12,6 +12,9 @@ internal sealed record StoragePolicy(int LimitGiB = 50, int KeepDays = 0, bool E
 
 internal sealed record StorageStatus(long Used, long? Free, long Limit, string? Error = null)
 {
+    public long WriteHeadroom => Error is null && Free is { } free
+        ? Math.Max(0, Math.Min(Limit - Used, free - StoragePolicy.Reserve)) : 0;
+
     public string? Block(long requested = 0)
     {
         if (Error is not null) return Error;
@@ -36,6 +39,12 @@ internal sealed class ArchiveStorage(string root, StoragePolicy policy)
     private StorageStatus snapshot = new(0, null, policy.Limit);
 
     public StorageStatus Latest => Volatile.Read(ref snapshot);
+
+    internal StorageStatus InspectEventBuffer()
+    {
+        lock (gate)
+            return Inspect(refresh: lastScan == 0 || Stopwatch.GetElapsedTime(lastScan).TotalSeconds >= 1, prune: true);
+    }
 
     public IDisposable? Pin(string file)
     {
@@ -131,7 +140,12 @@ internal sealed class ArchiveStorage(string root, StoragePolicy policy)
                     {
                         file.Refresh();
                         if (!file.Exists || IsLink(file) || ActiveFiles.ContainsKey(file.FullName)) continue;
-                        try { file.Delete(); }
+                        try
+                        {
+                            if (file.Name == Archive.EventMediaName)
+                                using (File.Create(Path.Combine(session.FullName, Archive.EventExpiredMarker))) { }
+                            file.Delete();
+                        }
                         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                     }
                 }
@@ -157,7 +171,13 @@ internal sealed class ArchiveStorage(string root, StoragePolicy policy)
 
     private static IEnumerable<FileInfo> Expired(DirectoryInfo session, DateTimeOffset cutoff)
     {
-        if (File.Exists(Path.Combine(session.FullName, "import.json"))) yield break;
+        if (File.Exists(Path.Combine(session.FullName, "import.json")) ||
+            File.Exists(Path.Combine(session.FullName, Archive.EventBufferMarker))) yield break;
+        if (Archive.ReadEventManifest(session.FullName) is { } events)
+        {
+            if (events.Coverage.End < cutoff) yield return new FileInfo(Path.Combine(session.FullName, Archive.EventMediaName));
+            yield break;
+        }
         var epoch = new FileInfo(Path.Combine(session.FullName, "epoch"));
         var index = new FileInfo(Path.Combine(session.FullName, "index.csv"));
         if (!epoch.Exists || !index.Exists || IsLink(epoch) || IsLink(index)) yield break;

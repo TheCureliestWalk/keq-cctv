@@ -40,6 +40,8 @@
       ToolTip="Show or hide events" Margin="0,0,5,0" Style="{StaticResource Active}">
       <Path Style="{StaticResource Glyph}" Data="{StaticResource IconAlert}"/>
      </Button>
+     <ToggleButton x:Name="AiToggle" Click="AiToggle_Click" Content="AI Detection" Style="{StaticResource HeaderToggle}"
+      Margin="0,0,5,0" AutomationProperties.Name="AI Detection"/>
      <Button Content="Settings" Click="Settings_Click" Style="{StaticResource Quiet}"/>
     </StackPanel>
    </Grid>

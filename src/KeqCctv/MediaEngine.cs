@@ -7,10 +7,13 @@ using System.IO;
 
 namespace KeqCctv;
 
-internal sealed class Frame(byte[] pixels, long timestamp) : IDisposable
+internal readonly record struct VideoFrameArea(int X, int Y, int Width, int Height);
+
+internal sealed class Frame(byte[] pixels, long timestamp, VideoFrameArea? videoArea = null) : IDisposable
 {
     public byte[] Pixels { get; } = pixels;
     public long Timestamp { get; } = timestamp;
+    public VideoFrameArea? VideoArea { get; } = videoArea;
     public void Dispose() => ArrayPool<byte>.Shared.Return(Pixels);
 }
 
@@ -53,21 +56,24 @@ internal sealed class FrameBuffer : IDisposable
     }
 }
 
-internal sealed class PlaybackClock
+internal sealed class PlaybackClock(TimeProvider? time = null)
 {
     private readonly object gate = new();
+    private readonly TimeProvider source = time ?? TimeProvider.System;
     private DateTimeOffset anchor = DateTimeOffset.Now;
     private long? started;
-    private DateTimeOffset Position => started is { } instant ? anchor + Stopwatch.GetElapsedTime(instant) : anchor;
+    private double rate = 1;
+    private DateTimeOffset Position => started is { } instant ? anchor + source.GetElapsedTime(instant) * rate : anchor;
     public DateTimeOffset Now { get { lock (gate) return Position; } }
     public bool Playing { get { lock (gate) return started.HasValue; } }
 
-    public void Set(DateTimeOffset position, bool playing)
+    public void Set(DateTimeOffset position, bool playing, double speed = 1)
     {
         lock (gate)
         {
             anchor = position;
-            started = playing ? Stopwatch.GetTimestamp() : null;
+            rate = speed;
+            started = playing ? source.GetTimestamp() : null;
         }
     }
 }
@@ -99,12 +105,14 @@ internal sealed class Capture
                 if (session is not null) Directory.CreateDirectory(session);
                 Status = "Connecting";
                 var url = DeviceAddress.Stream(camera);
-                var start = new List<string> { "-rtsp_transport", "tcp", "-timeout", "7000000", "-i", url };
+                var start = new List<string>
+                    { "-filter_threads", "1", "-rtsp_transport", "tcp", "-timeout", "7000000", "-threads", "2", "-i", url };
                 if (session is not null)
                     start.AddRange(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-f", "segment",
                         "-segment_time", "20", "-reset_timestamps", "1", "-segment_list", "index.csv",
                         "-segment_list_type", "csv", "track-%09d.mkv"]);
                 var first = true;
+                VideoFrameArea? area = null;
                 await MediaEngine.DecodeRemote(ffmpeg, url, start, session, (pixels, _, _) =>
                 {
                     if (first)
@@ -115,9 +123,9 @@ internal sealed class Capture
                                 DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
                         Status = session is not null ? "Live · recording" : warning is null ? "Live" : "Live · recording paused";
                     }
-                    Frames.Add(new Frame(pixels, Stopwatch.GetTimestamp()));
+                    Frames.Add(new Frame(pixels, Stopwatch.GetTimestamp(), area));
                     return ValueTask.FromResult(true);
-                }, active.Token, access: access);
+                }, active.Token, access: access, videoArea: measured => area = measured);
                 Status = "Stream ended · retrying";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
@@ -291,7 +299,7 @@ internal static class MediaEngine
         return null;
     }
 
-    private static Process Start(string executable, IEnumerable<string> arguments, string? directory = null)
+    internal static Process Start(string executable, IEnumerable<string> arguments, string? directory = null)
     {
         var start = new ProcessStartInfo(executable)
         {
@@ -317,7 +325,8 @@ internal static class MediaEngine
 
     public static async Task DecodeRemote(string ffmpeg, string url, IEnumerable<string> input, string? directory,
         Func<byte[], long, TimeSpan?, ValueTask<bool>> receive, CancellationToken token, bool timed = false,
-        AccessTestRun? test = null, DeviceAccess? access = null)
+        AccessTestRun? test = null, DeviceAccess? access = null, Action<VideoFrameArea?>? videoArea = null,
+        int? sampleFps = null, DetectionRegion? crop = null)
     {
         using var lease = await (access ?? DeviceAccess.Shared).Open(AccessKey.Rtsp(new Uri(url)), AccessProtocol.Rtsp,
             token, test).ConfigureAwait(false);
@@ -334,16 +343,26 @@ internal static class MediaEngine
 
         try
         {
-            await (timed
-                ? DecodeTimed(ffmpeg, input, Receive, lease.Token, lease)
-                : DecodeCore(ffmpeg, input, directory, Receive, false, lease.Token, lease)).ConfigureAwait(false);
+            try
+            {
+                await (timed
+                    ? DecodeTimed(ffmpeg, input, Receive, lease.Token, lease, crop)
+                    : DecodeCore(ffmpeg, input, directory, Receive, false, lease.Token, lease, videoArea, sampleFps, crop))
+                    .ConfigureAwait(false);
+            }
+            catch (MediaException e) when (e.TimingUnavailable && first && videoArea is not null && sampleFps is null)
+            {
+                await DecodeCore(ffmpeg, input, directory, Receive, false, lease.Token, lease, crop: crop)
+                    .ConfigureAwait(false);
+            }
         }
         catch (DeviceAccessException e) { lease.Reject(e.Failure); throw; }
         catch (OperationCanceledException) when (lease.BlockedDuringOperation() is { } blocked) { throw blocked; }
     }
 
     public static async Task DecodeTimed(string ffmpeg, IEnumerable<string> input,
-        Func<byte[], long, TimeSpan?, ValueTask<bool>> receive, CancellationToken token, DeviceAccess.Lease? lease = null)
+        Func<byte[], long, TimeSpan?, ValueTask<bool>> receive, CancellationToken token, DeviceAccess.Lease? lease = null,
+        DetectionRegion? crop = null)
     {
         var received = false;
         try
@@ -352,27 +371,34 @@ internal static class MediaEngine
             {
                 received = true;
                 return receive(bytes, index, pts);
-            }, true, token, lease);
+            }, true, token, lease, crop: crop);
         }
         catch (MediaException e) when (e.TimingUnavailable && !received)
         {
-            await DecodeCore(ffmpeg, input, null, receive, false, token, lease);
+            await DecodeCore(ffmpeg, input, null, receive, false, token, lease, crop: crop);
         }
     }
 
     private static async Task DecodeCore(string ffmpeg, IEnumerable<string> input, string? directory,
         Func<byte[], long, TimeSpan?, ValueTask<bool>> receive, bool timed, CancellationToken token,
-        DeviceAccess.Lease? lease = null)
+        DeviceAccess.Lease? lease = null, Action<VideoFrameArea?>? videoArea = null, int? sampleFps = null,
+        DetectionRegion? crop = null)
     {
+        var measure = timed || videoArea is not null;
+        var rateFilter = sampleFps is int rate ? SamplingFilter(rate) : $"fps={Fps}";
+        var cropFilter = crop is null ? "" : $",{CropFilter(crop)}";
+        const string ShowFrame = ",showinfo=checksum=0";
         string[] render = ["-map", "0:v:0", "-vf",
-            $"fps={Fps},scale={Width}:{Height}:force_original_aspect_ratio=decrease:force_divisible_by=2," +
-            $"pad={Width}:{Height}:(ow-iw)/2:(oh-ih)/2,setsar=1" + (timed ? ",showinfo=checksum=0" : ""),
-            "-an", .. (timed ? new[] { "-fps_mode", "passthrough" } : Array.Empty<string>()), "-c:v", "rawvideo", "-threads:v", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1"];
+            $"{rateFilter}{cropFilter},scale={Width}:{Height}:force_original_aspect_ratio=decrease:force_divisible_by=2" +
+            (videoArea is not null ? ShowFrame : "") + $",pad={Width}:{Height}:(ow-iw)/2:(oh-ih)/2,setsar=1" +
+            (timed && videoArea is null ? ShowFrame : ""),
+            "-an", .. (timed || sampleFps.HasValue ? new[] { "-fps_mode", "passthrough" } : Array.Empty<string>()),
+            "-c:v", "rawvideo", "-threads:v", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1"];
         token.ThrowIfCancellationRequested();
         Process Launch(CancellationToken _) =>
-            Start(ffmpeg, ["-hide_banner", "-loglevel", timed ? "info" : "error", "-nostats", "-y", .. input, .. render], directory);
+            Start(ffmpeg, ["-hide_banner", "-loglevel", measure ? "info" : "error", "-nostats", "-y", .. input, .. render], directory);
         using var process = lease is null ? Launch(token) : lease.Start(Launch);
-        var timing = timed ? new TimestampPipe() : null;
+        var timing = measure ? new TimestampPipe() : null;
         var stderr = ReadDiagnostic(process.StandardError, timing);
         using var cancellation = token.Register(() =>
         {
@@ -401,8 +427,9 @@ internal static class MediaEngine
                 {
                     if (await stream.ReadAtLeastAsync(buffer.AsMemory(0, FrameBytes), FrameBytes, false, token)
                         != FrameBytes) break;
-                    var pts = timing is null ? null : await timing.Get(frame, token);
-                    transferred = await receive(buffer, frame, pts);
+                    var metadata = timing is null ? default : await timing.Get(frame, token);
+                    videoArea?.Invoke(metadata.Area);
+                    transferred = await receive(buffer, frame, timed ? metadata.Time : null);
                 }
                 finally { if (!transferred) ArrayPool<byte>.Shared.Return(buffer); }
             }
@@ -414,7 +441,24 @@ internal static class MediaEngine
     }
 
     private static readonly Regex ShowInfo = new(
-        @"\bn:\s*(?<frame>\d+)\s+pts:\s*\S+\s+pts_time:(?<pts>[-+0-9.eE]+)");
+        @"\bn:\s*(?<frame>\d+)\s+pts:\s*\S+\s+pts_time:(?<pts>\S+)");
+    private static readonly Regex ShowInfoSize = new(@"\bs:(?<width>\d+)x(?<height>\d+)\b");
+
+    internal static string SamplingFilter(int rate)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(rate, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(rate, 20);
+        // Admit at most one real frame in each source-time slot without synthesizing frames.
+        return $"select='isnan(t)+isnan(prev_selected_t)+gt(floor((t-start_t)*{rate}+1e-6),floor((prev_selected_t-start_t)*{rate}+1e-6))'";
+    }
+
+    private static string CropFilter(DetectionRegion crop)
+    {
+        if (!crop.IsValid) throw new ArgumentOutOfRangeException(nameof(crop));
+
+        return FormattableString.Invariant(
+            $"crop=w='max(2,iw*{crop.Width})':h='max(2,ih*{crop.Height})':x=iw*{crop.X}:y=ih*{crop.Y}:exact=1");
+    }
 
     internal static bool ParsePresentation(string line, out long index, out TimeSpan time)
     {
@@ -429,27 +473,55 @@ internal static class MediaEngine
         return true;
     }
 
+    internal static bool ParseVideoArea(string line, out long index, out VideoFrameArea area)
+    {
+        area = default;
+        index = 0;
+        if (!line.Contains("showinfo", StringComparison.OrdinalIgnoreCase)) return false;
+        var frame = ShowInfo.Match(line);
+        if (!frame.Success || !long.TryParse(frame.Groups["frame"].Value, NumberStyles.None,
+                CultureInfo.InvariantCulture, out index) || ReadVideoArea(line) is not { } parsed) return false;
+        area = parsed;
+        return true;
+    }
+
+    private static VideoFrameArea? ReadVideoArea(string line)
+    {
+        var size = ShowInfoSize.Match(line);
+        if (!size.Success || !int.TryParse(size.Groups["width"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var width) ||
+            !int.TryParse(size.Groups["height"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var height) ||
+            width <= 0 || width > Width || height <= 0 || height > Height) return null;
+        return new VideoFrameArea((Width - width) / 2, (Height - height) / 2, width, height);
+    }
+
+    private readonly record struct FrameMetadata(TimeSpan? Time, VideoFrameArea? Area);
+
     private sealed class TimestampPipe
     {
-        private readonly ConcurrentDictionary<long, TimeSpan> times = new();
+        private readonly ConcurrentDictionary<long, FrameMetadata> metadata = new();
+        private long previousIndex = -1;
+        private long frameOffset;
         public volatile bool Complete;
 
-        public void Add(long index, TimeSpan time)
+        public void Add(long index, FrameMetadata frame)
         {
-            times[index] = time;
-            if (index >= 64) times.TryRemove(index - 64, out _);
+            if (index <= previousIndex) frameOffset += previousIndex + 1;
+            previousIndex = index;
+            var sequence = index + frameOffset;
+            metadata[sequence] = frame;
+            if (sequence >= 64) metadata.TryRemove(sequence - 64, out _);
         }
 
-        public async ValueTask<TimeSpan?> Get(long index, CancellationToken token)
+        public async ValueTask<FrameMetadata> Get(long index, CancellationToken token)
         {
             var started = Stopwatch.GetTimestamp();
             do
             {
-                if (times.TryRemove(index, out var value)) return value;
-                if (Complete) return null;
+                if (metadata.TryRemove(index, out var value)) return value;
+                if (Complete) return default;
                 await Task.Delay(10, token);
             } while (Stopwatch.GetElapsedTime(started).TotalMilliseconds < 100);
-            return times.TryRemove(index, out var last) ? last : null;
+            return metadata.TryRemove(index, out var last) ? last : default;
         }
     }
 
@@ -461,7 +533,10 @@ internal static class MediaEngine
         {
             while (await reader.ReadLineAsync() is { } text)
             {
-                if (timing is not null && ParsePresentation(text, out var frame, out var pts)) timing.Add(frame, pts);
+                if (timing is not null && ParsePresentation(text, out var frame, out var pts))
+                    timing.Add(frame, new FrameMetadata(pts, ReadVideoArea(text)));
+                else if (timing is not null && ParseVideoArea(text, out frame, out var area))
+                    timing.Add(frame, new FrameMetadata(null, area));
                 if (ReadRtspFailure(text) is { } failure &&
                     (failure == AccessFailure.Locked || access is not (AccessFailure.Locked or AccessFailure.Rejected)))
                     access = failure;
@@ -484,7 +559,7 @@ internal static class MediaEngine
         };
     }
 
-    private static AccessFailure? ReadRtspFailure(string line)
+    internal static AccessFailure? ReadRtspFailure(string line)
     {
         var diagnostic = line.Split(["rtsp://", "rtsps://"], 2, StringSplitOptions.None)[0];
         const string Reply = "Server returned ";

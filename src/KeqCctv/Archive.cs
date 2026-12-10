@@ -13,9 +13,11 @@ internal sealed record Alarm(Guid CameraId, DateTimeOffset Time, string Kind, st
     DateTimeOffset? ReceivedAt = null, string SourceToken = "", string EventId = "", string State = "Active")
 {
     public string DisplayTime => Time.ToLocalTime().ToString("dd MMM  HH:mm:ss");
+    public string DisplayKind => Kind is "Entered" or "Exited"
+        ? $"{(Topic == "car" ? "Car" : "Person")} {Kind.ToLowerInvariant()}" : Kind;
 }
 
-internal sealed class Archive(string root, StoragePolicy? policy = null)
+internal sealed partial class Archive(string root, StoragePolicy? policy = null)
 {
     private readonly object gate = new();
     private readonly object importGate = new();
@@ -81,6 +83,7 @@ internal sealed class Archive(string root, StoragePolicy? policy = null)
             try
             {
                 if (ArchiveStorage.IsLink(session)) continue;
+                if (File.Exists(Path.Combine(session.FullName, EventBufferMarker))) continue;
                 var import = Path.Combine(session.FullName, "import.json");
                 if (File.Exists(import))
                 {

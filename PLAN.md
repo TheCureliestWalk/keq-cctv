@@ -1,0 +1,160 @@
+# Keq CCTV Implementation Plan
+
+Update this file whenever you add a feature or modify code. Record the intended behavior before editing code and the verification result afterward. Use `docs/plans/Keq-CCTV-Improvement-Plan.md` for the earlier recorder work and its LAN acceptance targets.
+
+Run a fresh Release build after code changes using the command in [AGENTS.md](AGENTS.md). Record the result in the relevant verification section.
+
+## Camera wall controls and snapshots
+
+Requested 2026-12-07. Keq CCTV uses WPF on .NET 10. Reuse its wall layout, decoded frames, theme, and smoke test.
+
+### 1. Focus a camera from the wall
+
+- [x] Add smoke checks for opening a camera from page two of the 2×2 wall and restoring that page. Cover opening from 3×3 and explicitly choosing the one-camera layout.
+- [x] In `MainWindow.xaml.cs`, handle a double left-click on a populated tile. Save the current layout and page, open the clicked camera in the one-camera layout, and restore the saved layout and page on the next double-click. Selecting a layout from the toolbar clears the saved state. Single click still selects the camera. Use the same gesture in Live and Playback.
+
+### 2. Show per-camera live jitter
+
+- [x] Add smoke checks for a normal frame, a one-second gap, a growing gap, and recovery. Check that one tile's gap leaves another tile green.
+- [x] Update the bottom-right status on each live tile from the age of its last displayed frame. Measure against the existing display cutoff so intentional buffering is excluded. After one full second without a fresh frame, show `Jitter N s` in red, including during reconnect. Restore green `Live` on a fresh frame. Keep startup and playback labels available. Preserve the recorder state in the live label tooltip.
+
+### 3. Capture a camera frame
+
+- [x] Add smoke checks for menu availability, the PNG dimensions and pixel data, Windows-safe folder names, and captures made in the same second.
+- [x] Put `Capture` with a camera icon in each populated tile's context menu. Enable it when the tile displays a frame in Live or Playback. Freeze a copy of the displayed frame before saving it in the background.
+- [x] Save the 640 × 360 PNG under Windows Documents at `KeqCCTV\{Camera_Name}\yyyy-MM-dd_HH-mm-ss.png`, using local time when Capture is invoked. Replace invalid folder characters with `_` and add `_2`, `_3`, and so on for same-second collisions. Show save success or failure in the status bar.
+
+### Camera tile procedure
+
+```mermaid
+flowchart TD
+    Tile[Camera tile] -->|Double-click| Layout{Current view}
+    Layout -->|Multiple cameras| Focus[Save layout and page, then show clicked camera]
+    Layout -->|Focused camera| Restore[Restore saved layout and page]
+    Layout -->|Single view from toolbar| Stay[Keep single view]
+
+    Tile -->|Live render tick| Frame{Fresh frame available?}
+    Frame -->|Yes| Live[Render frame and show green Live]
+    Frame -->|No| Gap{Last frame at least 1 s behind the display cutoff?}
+    Gap -->|Yes| Jitter[Show elapsed seconds in red]
+    Gap -->|No| Wait[Keep current status]
+
+    Tile -->|Right-click| Menu{Frame displayed?}
+    Menu -->|No| Disabled[Disable Capture]
+    Menu -->|Yes| Capture[Enable Capture]
+    Capture -->|Click| Freeze[Freeze displayed frame]
+    Freeze --> Save[Save timestamped PNG in the camera Documents folder]
+    Save --> Report[Report success or failure]
+```
+
+### Verification
+
+- [x] Release build and WPF `--smoke-test` passed.
+- [x] `checks/KeqCctv.Checks.csproj` passed with local loopback access for the ONVIF test server.
+- [ ] Verify with a physical recorder on its camera network. The smoke tests use synthetic frames.
+
+## Camera zoom, AI detection, image processing, and event clips
+
+Requested 2026-12-07. The user approved both design rounds. The four features are implemented.
+
+Implement zoom and image processing first. Add YOLO26n sampling and overlay alignment next. Finish event recording and playback with both ONVIF and YOLO26n sources.
+
+Keep zoom, presets, and overlays in the wall renderer. Keep stream pairing in camera settings, run inference independently of wall pagination, and pass accepted ONVIF and AI events through the same event log. Use a separate clip player so review leaves the synchronized wall position available.
+
+### 4. Zoom where the cursor points
+
+- [x] In Live and Playback, zoom the video under the cursor when the mouse wheel moves over a tile showing video. Keep the image point beneath the cursor fixed as the image scales. Track zoom per tile and clamp zoom between the original fit-to-tile size and 8×.
+- [x] Verify cursor anchoring, tile independence, the original-size limit, and containment within the tile. Verify that overlays and video stay aligned during zoom and resize.
+
+### 5. Detect objects with YOLO26n
+
+- [x] Add a global **AI Detection** toggle in the top-right Settings area. Use one rate setting from 1 to 20 FPS, with a default target of 3 FPS per camera. Apply it to all configured cameras with substreams, including cameras off the current page. Keep live inference running while reviewing recordings. Show the achieved rate when a camera falls below the target.
+- [x] Let the user select a local `yolo26n.onnx` file in Settings. Validate the model input and output when selected, report incompatible models in Settings, and run inference offline. [Ultralytics YOLO export documentation](https://docs.ultralytics.com/modes/export)
+- [x] Run YOLO26n inference on the substream. Show person boxes over the selected Main or Sub live view and keep that stream selection. Keep live detections off recorded footage during review.
+- [x] Reverse resize and letterboxing for inference. Normalize boxes to the substream image and project them into the displayed video viewport. Apply the same viewport and zoom transform to video and boxes. Use companion streams with the same field of view. Check alignment across different resolutions and aspect ratios.
+- [x] For the built-in recorder, derive the companion stream from the channel. For other cameras, add paired RTSP addresses or ONVIF profiles.
+- [x] Verify independent sampling and bound decoder and inference threads. Compare six loopback live feeds with AI off and at both target settings.
+
+### 6. Add per-camera image processing
+
+- [x] Add an **Image Processing** submenu to the camera tile context menu. Offer one display preset per camera. Include **Grayscale**, **Otsu Threshold**, **Adaptive Threshold**, **Contrast Enhancement**, **Sharpen**, **Edge Detection**, and **Default**. **Default** restores unprocessed display.
+- [x] Verify that choosing **Default** restores the original frame and that changing one camera's processing leaves other cameras' views intact. Verify detection, PNG captures, and recordings continue to use source pixels.
+
+### 7. Record and play Motion and Person event clips
+
+- [x] Accept Motion from ONVIF and Person from either ONVIF or YOLO26n. Merge duplicate reports of the same event before recording.
+- [x] Record main-stream footage from 10 seconds before to 10 seconds after each event and associate it with the event row. Maintain a rolling pre-event buffer when **Record locally** is off. Honor the archive storage limit and label clips with missing footage after startup or a disconnect. Finalization typically becomes eligible about 40 seconds after the last linked event to allow late, overlapping notifications.
+- [x] For overlapping windows on the same camera, save one clip covering the combined interval and link each event to its own 20-second window. Keep events from different cameras independent.
+- [x] Double-click an event to open its own clip window in a single-camera player and start at the beginning of that window. Provide Play, Pause, a seek bar bounded to the window, and 1×, 0.5×, and 0.25× speeds. Keep **Jump to event** for synchronized archive playback.
+- [x] Apply the archive's optional age-based retention rule to finalized event clips. Keep retention off by default and protect clips open in the player. Verify that one expired shared recording is removed once and that each linked event reports its footage as expired.
+
+### Verification
+
+- Release build, 65 WPF smoke checks, and 112 core checks passed. The standard Release build was rerun successfully on 2026-12-07 with zero warnings and zero errors.
+- Real FFmpeg loopback playback and an official YOLO26n ONNX export verified person boxes from a portrait Sub feed, Main frame geometry, complete pre-roll and post-roll, shared coverage for overlapping alarms, and seeking into the saved MKV.
+- Six loopback live decoders delivered 7.80 FPS per tile with AI off. With AI set to 3 FPS, detection reached 2.85–3.21 FPS per camera and the wall delivered 4.84–5.70 FPS per tile. With AI set to 20 FPS, detection reached 5.57–6.61 FPS per camera and the wall delivered 4.79–5.08 FPS per tile. These measurements used the local CPU and loopback feeds.
+- [ ] Verify connection limits, overlay alignment, playback gaps, and sustained FPS on the physical recorder network.
+
+### AI Detection setup repair
+
+- The saved configuration had AI Detection off and no model selected. FFmpeg resolved, all four configured Sub streams were reachable, and the reference YOLO26n model ran on all four when supplied directly.
+- [x] Discover a local `Models\yolo26n.onnx` under the app data folder when no model has been selected. Preserve any explicit model choice and surface a missing path during setup.
+- [x] Open Settings from the AI toggle when no model is available. Enable detection after saving a valid model.
+- [x] Keep settings writes disabled in the smoke session. The regression run against the original toggle overwrote the saved camera settings. The updated smoke suite leaves the normal settings file byte-for-byte unchanged.
+- [x] Install the verified model in the local model folder and save the enabled AI setting. Release build passed with zero warnings and errors. The WPF suite passed 66 checks and the core suite passed 113 checks.
+- [x] Verify after the user re-entered channels 1–4. The running app showed AI Detection on, started four Sub inference workers at the saved 3 FPS target, and logged new YOLO26n person events.
+- The original settings file could not be recovered. The existing event log remains on disk with its original camera IDs.
+
+## Distant object detection and doorway crossings
+
+Requested 2026-12-10. Add a selectable offline detector and track people and cars across a doorway or gate. Pilot the higher-resolution detection path on one selected camera.
+
+Implementation authorized 2026-12-10. Repair the current build baseline, preserve settings from both local configuration formats, and isolate verification from the live installation. Use the live tile context menu to draw a detection area and tripwire. Save those coordinates per camera.
+
+### 8. Model selection and RF-DETR
+
+- [x] Add **Settings > Detection Model** with **YOLO26n** and **RF-DETR**. Keep YOLO26n as the default for existing configurations. Remember each detector's local ONNX file and restore the selected detector after restarting the app.
+- [x] Support the official **RF-DETR Nano** FP32 object-detection ONNX export. Reuse ONNX Runtime and the frame scheduler. Validate the model before switching. Apply reference preprocessing and decode the box and class-logit tensors using the export's sparse COCO class IDs. [Roboflow ONNX reference](https://rfdetr.roboflow.com/latest/exports/onnx/)
+- [x] Map both detectors' boxes, class labels and confidence to the same frame coordinates. Preserve the overlay, FPS setting and confidence threshold. Person alerts require a person-class detection.
+- [x] Load the replacement detector before retiring the active one. Show a clear error for missing, incompatible or unreadable model files. A model-only change leaves live streams and event buffers running.
+
+The verified RF-DETR Nano export is installed at `%LOCALAPPDATA%\KeqCctv\Models\rfdetr-nano.onnx`. The saved model selection stays in place until changed in Settings.
+
+### 9. Higher-resolution detection for a distant doorway
+
+- [x] Add a per-camera option to draw an inference region around the doorway and approach. Crop the Main stream before scaling to model input. Default to the Sub stream on cameras without a crop. A main-only camera with a configured tripwire uses the Main stream. [Ultralytics small-object guide](https://docs.ultralytics.com/guides/high-resolution-tiling)
+- [x] Map boxes from the crop back to the full frame and keep them aligned during zoom and resizing. Apply Main or Sub display geometry when projecting boxes. Require Main and Sub profiles to have the same field of view.
+- [ ] Compare YOLO26n and RF-DETR Nano on the same annotated day and night clips from the doorway. Include YOLO26s as a comparison benchmark for the cropped view. Record missed people and cars, false detections, actual inference FPS, event delay and impact on the camera wall.
+
+### 10. Directional doorway and gate events
+
+- [x] Add a virtual tripwire drawn across the doorway or gate, with configurable Enter and Exit directions. Use ByteTrack-style high- and low-confidence association to track people and cars. Trigger a crossing when the same track crosses the bounded line. Use the bottom center of the box and a small deadband to suppress jitter. [ByteTrack](https://docs.ultralytics.com/modes/track) · [Object crossing](https://docs.ultralytics.com/guides/object-counting)
+- [x] Record the camera, object class, direction and time in each crossing event. Reuse event playback and the 10-second pre-roll and post-roll. Keep the track through one pass and allow a new event when it crosses back. Keep the existing Motion and Person events.
+- [ ] If the use case requires confirming that a door is physically open, treat a door contact sensor as a separate condition. The tripwire can run independently.
+
+### Verification gates
+
+- [x] Release build passed on 2026-12-10 with zero warnings and errors. The core suite passed 136 checks. The WPF smoke suite passed 93 checks with both model exports and generated event footage. The live configuration hash matched before and after smoke.
+- [x] Exercised the official YOLO26n and RF-DETR Nano FP32 exports on ten selected COCO128 person and car annotations at confidence 0.25 and IoU ≥ 0.5. YOLO26n matched 4 of 5 people and 4 of 5 cars. RF-DETR matched 5 of 5 people and 4 of 5 cars. Both applied confidence filtering. The settings dialog staged both directions and rejected missing and incompatible files. SQLite reload preserved both model paths, per-camera geometry and DPAPI-protected credentials.
+- [x] Verified native cropping with FFmpeg and checked projected boxes, true crossings, parked cars, lingering people, endpoints, weak detections, quick crossings, reverse crossings and reconnects with controlled fixtures. A generated 20-second crossing clip verified pre-roll and post-roll bounds, pause, seeking and quarter-speed playback. Existing ONVIF, live tile, zoom, capture and image-processing checks passed.
+- [ ] Pilot one physical doorway on annotated day and night footage. Switch detectors repeatedly with feeds running. Measure recall and false alerts, compare both models with YOLO26s, and verify the camera’s rolling Main-stream clip covers 10 seconds on each side of the crossing.
+
+### Detection and crossing procedure
+
+```mermaid
+flowchart TD
+    A["Settings selects YOLO26n or RF-DETR"] --> B["Load and validate the ONNX model"]
+    B -->|Pass| C{"Camera has a detection area?"}
+    B -->|Fail| D["Show the error and keep the active model"]
+    C -->|Yes| E["Crop native Main stream frames"]
+    C -->|No| F["Read Sub, or Main for a main-only tripwire"]
+    E --> G["Sample at the configured rate and run inference"]
+    F --> G
+    G --> H["Map detections to full-frame coordinates"]
+    H --> I["Draw confidence-filtered boxes on the live tile"]
+    H --> J["Track people and cars for a configured tripwire"]
+    J --> K{"Same track crossed the bounded line?"}
+    K -->|Yes| L["Log class, direction, camera, and time"]
+    L --> M["Save Main stream footage from the rolling buffer"]
+    M --> N["Double-click the event to play its 20-second window"]
+```
