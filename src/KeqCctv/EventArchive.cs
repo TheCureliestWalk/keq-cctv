@@ -24,8 +24,8 @@ internal sealed partial class Archive
     private readonly ConcurrentDictionary<Alarm, byte> pendingEvents = new();
     internal SemaphoreSlim EventWrites { get; } = new(1, 1);
 
-    internal bool TrackEvent(Alarm alarm) => pendingEvents.TryAdd(alarm, 0);
-    internal void UntrackEvent(Alarm alarm) => pendingEvents.TryRemove(alarm, out _);
+    internal bool TrackEvent(Alarm alarm) => pendingEvents.TryAdd(alarm.Identity, 0);
+    internal void UntrackEvent(Alarm alarm) => pendingEvents.TryRemove(alarm.Identity, out _);
 
     public Task<EventClip> ReadEventClipAsync(Alarm alarm, CancellationToken token = default) =>
         Task.Run(() => ReadEventClip(alarm, token), token);
@@ -62,7 +62,7 @@ internal sealed partial class Archive
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return PendingOrUnavailable();
 
-        EventClip PendingOrUnavailable() => pendingEvents.ContainsKey(alarm)
+        EventClip PendingOrUnavailable() => pendingEvents.ContainsKey(alarm.Identity)
             ? unavailable with { Availability = EventClipAvailability.Pending } : unavailable;
     }
 

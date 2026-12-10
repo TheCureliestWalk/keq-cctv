@@ -153,7 +153,7 @@ internal sealed class TripwireTracker(TripwireLine line, double confidence = 0.5
     }
 
     // Hungarian assignment for a rectangular cost matrix with at least one column per row.
-    private static int[] Assign(double[,] costs)
+    internal static int[] Assign(double[,] costs)
     {
         var rows = costs.GetLength(0);
         var columns = costs.GetLength(1);

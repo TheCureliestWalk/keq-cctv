@@ -9,11 +9,13 @@ namespace KeqCctv;
 
 internal readonly record struct VideoFrameArea(int X, int Y, int Width, int Height);
 
-internal sealed class Frame(byte[] pixels, long timestamp, VideoFrameArea? videoArea = null) : IDisposable
+internal sealed class Frame(byte[] pixels, long timestamp, VideoFrameArea? videoArea = null,
+    IReadOnlyList<DetectionBox>? recordedDetections = null) : IDisposable
 {
     public byte[] Pixels { get; } = pixels;
     public long Timestamp { get; } = timestamp;
     public VideoFrameArea? VideoArea { get; } = videoArea;
+    public IReadOnlyList<DetectionBox>? RecordedDetections { get; } = recordedDetections;
     public void Dispose() => ArrayPool<byte>.Shared.Return(Pixels);
 }
 
@@ -205,7 +207,8 @@ internal sealed class Replay : IDisposable
     internal Task Completion => worker;
 
     public Replay(string ffmpeg, Clip clip, DateTimeOffset from, PlaybackClock clock, Camera? camera = null,
-        int offsetMinutes = 420, IDisposable? recordingLease = null, DeviceAccess? access = null)
+        int offsetMinutes = 420, IDisposable? recordingLease = null, DeviceAccess? access = null,
+        Archive? detectionArchive = null, Guid? detectionCamera = null)
     {
         var token = stop.Token;
         var remote = clip.NvrChannel is not null && camera is not null;
@@ -220,10 +223,13 @@ internal sealed class Replay : IDisposable
             try
             {
                 var stoppedLabel = remote ? "Recorder replay unavailable" : "Recording unavailable";
+                var overlay = !remote && detectionCamera is { } cameraId
+                    ? detectionArchive?.ReadDetectionTimeline(cameraId, from, clip.End, token) : null;
                 foreach (var input in inputs)
                 {
                     var decoded = false;
                     var presentation = new PresentationClock(from);
+                    VideoFrameArea? videoArea = null;
                     try
                     {
                         async ValueTask<bool> Receive(byte[] pixels, long frame, TimeSpan? pts)
@@ -235,14 +241,15 @@ internal sealed class Replay : IDisposable
                             token.ThrowIfCancellationRequested();
                             if (clock.Now - due > TimeSpan.FromMilliseconds(500)) return false;
                             Status = remote ? "NVR playback" : "Playback";
-                            Frames.Add(new Frame(pixels, 0));
+                            var boxes = videoArea is { } area && overlay is not null ? overlay.At(due, area) : [];
+                            Frames.Add(new Frame(pixels, 0, videoArea, boxes));
                             hasFrame = true;
                             return true;
                         }
                         if (remote)
                             await MediaEngine.DecodeRemote(ffmpeg, input[^1], input, null, Receive, token, timed: true, access: access);
                         else
-                            await MediaEngine.DecodeTimed(ffmpeg, input, Receive, token);
+                            await MediaEngine.DecodeTimed(ffmpeg, input, Receive, token, videoArea: area => videoArea = area);
                         if (decoded) return;
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
@@ -362,7 +369,7 @@ internal static class MediaEngine
 
     public static async Task DecodeTimed(string ffmpeg, IEnumerable<string> input,
         Func<byte[], long, TimeSpan?, ValueTask<bool>> receive, CancellationToken token, DeviceAccess.Lease? lease = null,
-        DetectionRegion? crop = null)
+        DetectionRegion? crop = null, Action<VideoFrameArea?>? videoArea = null)
     {
         var received = false;
         try
@@ -371,7 +378,7 @@ internal static class MediaEngine
             {
                 received = true;
                 return receive(bytes, index, pts);
-            }, true, token, lease, crop: crop);
+            }, true, token, lease, videoArea, crop: crop);
         }
         catch (MediaException e) when (e.TimingUnavailable && !received)
         {

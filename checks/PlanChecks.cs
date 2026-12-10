@@ -47,6 +47,34 @@ internal static class PlanChecks
               detections.Accept(ai with { Time = ai.Time.AddSeconds(4) }, now),
             "AI and ONVIF person notices coalesce within one camera without dropping motion or subsequent events");
 
+        var eventRoot = Directory.CreateTempSubdirectory("KeqCctv-EventSources-");
+        try
+        {
+            var eventArchive = new Archive(eventRoot.FullName);
+            var devicePerson = alarm with { Kind = "Person", Time = ai.Time.AddSeconds(1) };
+            // The first line predates explicit source flags.
+            File.WriteAllText(Path.Combine(eventRoot.FullName, "events.jsonl"),
+                JsonSerializer.Serialize(new
+                {
+                    ai.CameraId, ai.Time, ai.Kind, ai.Topic, ai.ReceivedAt, ai.SourceToken, ai.EventId, ai.State
+                }) + Environment.NewLine);
+            var original = eventArchive.ReadAlarms().Single();
+            check(original.ReportedSources == AlarmSource.Ai && devicePerson.ReportedSources == AlarmSource.Camera,
+                "legacy AI and camera events derive their sources from the original alarm");
+            detections.Load([original], now);
+            eventArchive.TrackEvent(original);
+            check(!detections.Accept(devicePerson, now, out var confirmed) &&
+                  confirmed is { Sources: AlarmSource.Ai | AlarmSource.Camera } && confirmed.Identity == original.Identity,
+                "corroboration adds both sources while preserving the original alarm identity");
+            if (confirmed is not null) eventArchive.AddAlarm(confirmed);
+            var restored = new Archive(eventRoot.FullName).ReadAlarms().Single();
+            check(restored.ReportedSources == (AlarmSource.Ai | AlarmSource.Camera) &&
+                  restored.Identity == original.Identity &&
+                  (await eventArchive.ReadEventClipAsync(restored)).Availability == EventClipAvailability.Pending,
+                "both sources survive restart and the enriched alarm can still open the same pending clip");
+        }
+        finally { eventRoot.Delete(recursive: true); }
+
         var recorder = new Camera(camera, "Fixture", DefaultRecorder.StreamUrl(3, true), "", "", "", "", false, 0);
         check(DeviceAddress.CameraStream(recorder, sub: false) == DefaultRecorder.StreamUrl(3, false) &&
               DeviceAddress.CameraStream(recorder, sub: true) == DefaultRecorder.StreamUrl(3, true),

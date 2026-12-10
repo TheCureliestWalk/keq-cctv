@@ -55,7 +55,7 @@ internal static class DetectionModels
 }
 
 internal readonly record struct DetectionBox(double X, double Y, double Width, double Height,
-    int ClassId = 0, double Score = 0, string Label = "person");
+    int ClassId = 0, double Score = 0, string Label = "person", long? TrackId = null);
 
 internal static class DetectionImage
 {

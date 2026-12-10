@@ -4,14 +4,26 @@ using System.Text.RegularExpressions;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace KeqCctv;
 
 internal sealed record Clip(string File, DateTimeOffset Start, DateTimeOffset End, int? NvrChannel = null);
 internal sealed class ArchiveCapacityException(string reason) : IOException(reason);
+[Flags]
+internal enum AlarmSource { None = 0, Camera = 1, Ai = 2 }
+
 internal sealed record Alarm(Guid CameraId, DateTimeOffset Time, string Kind, string Topic,
-    DateTimeOffset? ReceivedAt = null, string SourceToken = "", string EventId = "", string State = "Active")
+    DateTimeOffset? ReceivedAt = null, string SourceToken = "", string EventId = "", string State = "Active",
+    AlarmSource Sources = AlarmSource.None)
 {
+    [JsonIgnore]
+    public Alarm Identity => Sources == AlarmSource.None ? this : this with { Sources = AlarmSource.None };
+    [JsonIgnore]
+    public AlarmSource ReportedSources => Sources != AlarmSource.None ? Sources
+        : Topic is EventHistory.AiPersonTopic or EventHistory.RfDetrPersonTopic || Kind is "Entered" or "Exited"
+            ? AlarmSource.Ai : AlarmSource.Camera;
+
     public string DisplayTime => Time.ToLocalTime().ToString("dd MMM  HH:mm:ss");
     public string DisplayKind => Kind is "Entered" or "Exited"
         ? $"{(Topic == "car" ? "Car" : "Person")} {Kind.ToLowerInvariant()}" : Kind;
@@ -179,7 +191,8 @@ internal sealed partial class Archive(string root, StoragePolicy? policy = null)
         lock (gate)
         {
             Directory.CreateDirectory(root);
-            File.AppendAllText(Path.Combine(root, "events.jsonl"), JsonSerializer.Serialize(alarm) + Environment.NewLine);
+            File.AppendAllText(Path.Combine(root, "events.jsonl"),
+                JsonSerializer.Serialize(alarm with { Sources = alarm.ReportedSources }) + Environment.NewLine);
         }
     }
 
@@ -189,14 +202,28 @@ internal sealed partial class Archive(string root, StoragePolicy? policy = null)
         lock (gate)
         {
             if (!File.Exists(path)) return [];
-            var recent = new Queue<Alarm>();
+            var recent = new LinkedList<Alarm>();
+            var byIdentity = new Dictionary<Alarm, LinkedListNode<Alarm>>();
             foreach (var line in File.ReadLines(path))
             {
                 try
                 {
                     if (JsonSerializer.Deserialize<Alarm>(line) is not { } item) continue;
-                    recent.Enqueue(item);
-                    if (recent.Count > 2000) recent.Dequeue();
+                    var identity = item.Identity;
+                    if (byIdentity.TryGetValue(identity, out var existing))
+                    {
+                        existing.Value = existing.Value with
+                        {
+                            Sources = existing.Value.ReportedSources | item.ReportedSources
+                        };
+                        continue;
+                    }
+                    byIdentity.Add(identity, recent.AddLast(item));
+                    if (recent.Count > 2000 && recent.First is { } oldest)
+                    {
+                        byIdentity.Remove(oldest.Value.Identity);
+                        recent.RemoveFirst();
+                    }
                 }
                 catch (JsonException) { }
             }

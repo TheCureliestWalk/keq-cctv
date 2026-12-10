@@ -204,17 +204,38 @@
      <Grid>
       <TextBlock x:Name="EventEmpty" Text="No events received yet." Foreground="{StaticResource Mut}" TextWrapping="Wrap" Margin="4,3,2,0"/>
       <ListBox x:Name="EventList" MouseDoubleClick="Event_DoubleClick" SelectionChanged="EventSelection_Changed"
-       KeyDown="EventList_KeyDown" AutomationProperties.Name="Camera events">
+       KeyDown="EventList_KeyDown" AutomationProperties.Name="Camera events"
+       ScrollViewer.CanContentScroll="True" VirtualizingPanel.VirtualizationMode="Standard">
        <ListBox.ItemTemplate><DataTemplate>
         <Grid>
-         <Grid.ColumnDefinitions><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
-         <Ellipse Width="6" Height="6" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,7,0,0">
-          <Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="{StaticResource Motion}"/>
-           <Style.Triggers><DataTrigger Binding="{Binding Kind}" Value="Person"><Setter Property="Fill" Value="{StaticResource Person}"/></DataTrigger></Style.Triggers>
-          </Style></Ellipse.Style>
-         </Ellipse>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="72"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <Border Width="64" Height="40" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3"
+          HorizontalAlignment="Left" VerticalAlignment="Center" ClipToBounds="True">
+          <Grid>
+           <Path Width="16" Height="12" Stretch="Uniform" Stroke="{StaticResource Mut}" StrokeThickness="1.2"
+            Data="M 1,1 H 15 V 11 H 1 Z M 1,9 L 5,5 L 8,8 L 10,6 L 15,11"/>
+           <Image Stretch="Uniform" Loaded="EventThumbnail_Loaded" Unloaded="EventThumbnail_Unloaded"
+            DataContextChanged="EventThumbnail_DataContextChanged" AutomationProperties.Name="Event snapshot"/>
+          </Grid>
+         </Border>
          <StackPanel Grid.Column="1">
-          <TextBlock Text="{Binding Kind}" FontWeight="SemiBold" Foreground="{StaticResource Text}" ToolTip="{Binding Details}"/>
+          <StackPanel Orientation="Horizontal">
+           <TextBlock Text="{Binding Kind}" FontWeight="SemiBold" Foreground="{StaticResource Text}" ToolTip="{Binding Details}"/>
+           <Image Width="14" Height="14" Margin="5,0,0,0" Visibility="{Binding CameraSource}"
+            ToolTip="Camera or recorder" AutomationProperties.Name="Camera or recorder">
+            <Image.Source><DrawingImage><DrawingImage.Drawing>
+             <GeometryDrawing Brush="{StaticResource Mut}"
+              Geometry="M 1,4 H 10 V 12 H 1 Z M 11,6 L 15,4 V 12 L 11,10 Z"/>
+            </DrawingImage.Drawing></DrawingImage></Image.Source>
+           </Image>
+           <Image Width="14" Height="14" Margin="5,0,0,0" Visibility="{Binding AiSource}"
+            ToolTip="AI detection" AutomationProperties.Name="AI detection">
+            <Image.Source><DrawingImage><DrawingImage.Drawing>
+             <GeometryDrawing Brush="{StaticResource Mut}"
+              Geometry="F0 M 3,3 H 13 V 13 H 3 Z M 5,5 H 11 V 11 H 5 Z M 7,0 H 9 V 3 H 7 Z M 7,13 H 9 V 16 H 7 Z M 0,7 H 3 V 9 H 0 Z M 13,7 H 16 V 9 H 13 Z"/>
+            </DrawingImage.Drawing></DrawingImage></Image.Source>
+           </Image>
+          </StackPanel>
           <TextBlock Text="{Binding Camera}" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Camera}"/>
           <TextBlock Text="{Binding Time}" Foreground="{StaticResource Mut}" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0"/>
          </StackPanel>

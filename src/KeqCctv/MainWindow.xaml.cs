@@ -352,7 +352,7 @@ public partial class MainWindow : Window
                     continue;
                 }
                 state = (clip, new Replay(ffmpeg, clip, position.ToUniversalTime(), clock, camera,
-                    settings.RecorderOffsetMinutes, lease));
+                    settings.RecorderOffsetMinutes, lease, detectionArchive: archive, detectionCamera: id));
                 players[id] = state;
             }
             if (state.Player.Failed || !state.Player.HasFrame)
@@ -575,12 +575,23 @@ public partial class MainWindow : Window
     private void RefreshEvents()
     {
         if (!ready || EventList is null) return;
-        var chosen = (EventList.SelectedItem as EventRow)?.Alarm;
+        var chosen = (EventList.SelectedItem as EventRow)?.Alarm.Identity;
+        var previous = EventList.ItemsSource as EventRow[] ?? [];
+        var rows = previous.Where(row => ReferenceEquals(row.Archive, archive) && row.Engine == ffmpeg)
+            .GroupBy(row => row.Alarm.Identity).ToDictionary(group => group.Key, group => group.First());
         var list = alarms.Where(a => eventFilter is null || a.Kind == eventFilter).OrderByDescending(a => a.Time).Take(200)
-            .Select(a => new EventRow(a, settings.Cameras.FirstOrDefault(c => c.Id == a.CameraId)?.Name ?? "Removed camera"))
+            .Select(a =>
+            {
+                var camera = settings.Cameras.FirstOrDefault(c => c.Id == a.CameraId)?.Name ?? "Removed camera";
+                if (!rows.TryGetValue(a.Identity, out var row)) return new EventRow(a, camera, archive, ffmpeg);
+                return row.Alarm == a && row.Camera == camera ? row : row with { Alarm = a, Camera = camera };
+            })
             .ToArray();
-        EventList.ItemsSource = list;
-        EventList.SelectedItem = list.FirstOrDefault(row => row.Alarm == chosen);
+        if (!previous.SequenceEqual(list, ReferenceEqualityComparer.Instance))
+        {
+            EventList.ItemsSource = list;
+            EventList.SelectedItem = list.FirstOrDefault(row => row.Alarm.Identity == chosen);
+        }
         EventCount.Text = list.Length.ToString(CultureInfo.InvariantCulture);
         EventEmpty.Text = eventFilter is null ? "No events received yet." : $"No {eventFilter.ToLowerInvariant()} events.";
         EventEmpty.Visibility = list.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -852,10 +863,15 @@ public partial class MainWindow : Window
         finally { importing = false; }
     }
 
-    private sealed record EventRow(Alarm Alarm, string Camera)
+    private sealed record EventRow(Alarm Alarm, string Camera, Archive Archive, string? Engine)
     {
+        public EventThumbnail? Thumbnail { get; set; }
         public string Kind => Alarm.DisplayKind;
         public string Time => Alarm.DisplayTime;
+        public Visibility CameraSource => Alarm.ReportedSources.HasFlag(AlarmSource.Camera)
+            ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility AiSource => Alarm.ReportedSources.HasFlag(AlarmSource.Ai)
+            ? Visibility.Visible : Visibility.Collapsed;
         public string Details =>
             $"{Alarm.Topic}\nSource: {(string.IsNullOrEmpty(Alarm.SourceToken) ? "Unavailable" : Alarm.SourceToken)}" +
             (Alarm.ReceivedAt is { } seen ? $"\nReceived: {seen.ToLocalTime():dd MMM HH:mm:ss.fff}" : "");
@@ -1037,6 +1053,7 @@ public partial class MainWindow : Window
 
         public void Show(Frame frame)
         {
+            if (frame.RecordedDetections is { } recorded) video.SetDetections(recorded);
             videoArea = frame.VideoArea;
             bitmap ??= new WriteableBitmap(MediaEngine.Width, MediaEngine.Height, 96, 96, PixelFormats.Bgr24, null);
             bitmap.WritePixels(new Int32Rect(0, 0, MediaEngine.Width, MediaEngine.Height), frame.Pixels, MediaEngine.Stride, 0);

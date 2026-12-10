@@ -121,6 +121,12 @@ internal sealed class ArchiveStorage(string root, StoragePolicy policy)
                 count++;
             }
         }
+        foreach (var file in DetectionFiles())
+        {
+            if (!Archive.TryDetectionHour(file, out var start) || start.AddHours(1) >= cutoff) continue;
+            bytes += file.Length;
+            count++;
+        }
         return new(count, bytes);
     }
 
@@ -156,7 +162,29 @@ internal sealed class ArchiveStorage(string root, StoragePolicy policy)
                 catch (FileNotFoundException) { }
             }
         }
+        foreach (var file in DetectionFiles())
+        {
+            if (expireBefore is { } cutoff && Archive.TryDetectionHour(file, out var start) && start.AddHours(1) < cutoff)
+            {
+                try { file.Delete(); continue; }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+            if (file.Exists) used += file.Length;
+        }
         return used;
+    }
+
+    private IEnumerable<FileInfo> DetectionFiles()
+    {
+        var folder = new DirectoryInfo(root);
+        if (!folder.Exists || IsLink(folder)) yield break;
+        foreach (var camera in Folders(folder))
+        {
+            var detection = new DirectoryInfo(Path.Combine(camera.FullName, "detection"));
+            if (!detection.Exists || IsLink(detection)) continue;
+            foreach (var file in detection.EnumerateFiles("*.jsonl"))
+                if (!IsLink(file) && Archive.TryDetectionHour(file, out _)) yield return file;
+        }
     }
 
     private IEnumerable<DirectoryInfo> Sessions()

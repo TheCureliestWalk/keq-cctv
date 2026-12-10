@@ -117,7 +117,7 @@ public partial class MainWindow
                     DeviceAccess.Shared, sample =>
                     {
                         if (token.IsCancellationRequested) return;
-                        foreach (var alarm in source.Feed.Add(source.Id, sample, personTopic))
+                        foreach (var alarm in source.Feed.Add(source.Id, sample, personTopic, destination))
                             _ = Dispatcher.InvokeAsync(() =>
                             {
                                 if (!token.IsCancellationRequested) PublishAlarm(alarm, destination);
@@ -197,6 +197,7 @@ public partial class MainWindow
         private static readonly long MaximumAge = 3 * Stopwatch.Frequency / 2;
         private readonly Queue<DetectionSample> samples = [];
         private readonly TripwireTracker? tracker = line is { IsValid: true } ? new TripwireTracker(line, confidence) : null;
+        private readonly DetectionTrackIds trackIds = new();
         private readonly Guid session = Guid.NewGuid();
         private string status = "AI connecting";
         private bool personPresent;
@@ -209,7 +210,7 @@ public partial class MainWindow
 
         public void SetStatus(string value) => Volatile.Write(ref status, value);
 
-        public IEnumerable<Alarm> Add(Guid cameraId, DetectionSample sample, string personTopic)
+        public IEnumerable<Alarm> Add(Guid cameraId, DetectionSample sample, string personTopic, Archive? archive = null)
         {
             var boxes = sample.Boxes.Select(box => DetectionGeometry.ToContent(box, sample.SourceArea, sample.Crop)).ToArray();
             var visible = boxes.Where(box => box.Score >= confidence).ToArray();
@@ -218,7 +219,10 @@ public partial class MainWindow
             {
                 connection = sample.Connection;
                 tracker?.Reset();
+                trackIds.Reset();
             }
+            trackIds.SetIds(visible, sample.AcquiredTimestamp);
+            archive?.AddDetectionSample(cameraId, sample.AcquiredAt, visible);
             lock (samples)
             {
                 if (reconnected) samples.Clear();

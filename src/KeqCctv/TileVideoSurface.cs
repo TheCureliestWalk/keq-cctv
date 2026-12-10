@@ -94,7 +94,8 @@ internal sealed class TileVideoSurface : FrameworkElement
             var region = new Rect(bounds.Left + bounds.Width * box.X, bounds.Top + bounds.Height * box.Y,
                 bounds.Width * box.Width, bounds.Height * box.Height);
             drawingContext.DrawRectangle(null, detectionPen, region);
-            var text = FormattableString.Invariant($"{box.Label} {box.Score:P0}");
+            var identity = box.TrackId is { } id ? FormattableString.Invariant($" #{id}") : "";
+            var text = FormattableString.Invariant($"{box.Label}{identity} {box.Score:P0}");
             var label = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
                 LabelFace, labelSize, labelBrush, pixelsPerDip);
             drawingContext.DrawText(label, new Point(region.Left, Math.Max(0, region.Top - label.Height)));

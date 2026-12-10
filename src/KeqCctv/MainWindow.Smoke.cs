@@ -213,7 +213,8 @@ public partial class MainWindow
             var bounds = EventWindows.Bounds(crossing.Time);
             var session = Directory.CreateDirectory(isolated.NewSession(crossing.CameraId)).FullName;
             using (var media = MediaEngine.Start(engine, ["-v", "error", "-f", "lavfi", "-i",
-                "color=blue:size=160x90:rate=10", "-t", "20", "-c:v", "mpeg4", "-f", "matroska",
+                "color=blue:size=160x90:rate=10", "-vf", "drawbox=c=red:t=fill:enable='gte(t,10)'",
+                "-t", "20", "-c:v", "mpeg4", "-f", "matroska",
                 Path.Combine(session, Archive.EventStageName)]))
             {
                 if (!media.WaitForExit(5_000)) { media.Kill(); throw new IOException("Test clip generation timed out."); }
@@ -221,10 +222,48 @@ public partial class MainWindow
             }
             isolated.PublishEventClip(new EventWindow(crossing.CameraId, bounds.Start, bounds.End, [crossing]),
                 session, [bounds]);
+            isolated.AddDetectionSample(crossing.CameraId, bounds.Start, [new DetectionBox(.25, .25, .5, .5,
+                Score: .9, TrackId: 7)]);
+            var output = Path.Combine(scratch.FullName, "annotated.mp4");
+            using (var exportTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+            {
+                Check(Task.Run(async () =>
+                {
+                    var token = exportTimeout.Token;
+                    var clip = await isolated.ReadEventClipAsync(crossing, token);
+                    var overlays = isolated.ReadDetectionTimeline(crossing.CameraId, bounds.Start, bounds.End, token);
+                    await AnnotatedExport.Write(engine, clip, overlays, output, token);
+                    var green = false;
+                    await MediaEngine.DecodeTimed(engine, ["-i", output], (pixels, frame, _) =>
+                    {
+                        if (frame == 0)
+                            for (var i = 1; i < MediaEngine.Stride * MediaEngine.Height; i += 3)
+                                if (pixels[i] > 100 && pixels[i] > pixels[i - 1] && pixels[i] > pixels[i + 1])
+                                { green = true; break; }
+                        return ValueTask.FromResult(false);
+                    }, token);
+                    return green;
+                }).GetAwaiter().GetResult(), "annotated MP4 contains visible detection boxes");
+            }
+            Check(Task.Run(async () =>
+            {
+                var clip = await isolated.ReadEventClipAsync(crossing);
+                var before = await ReadEventThumbnail(isolated, crossing.Time.AddMilliseconds(-60), clip, engine, default);
+                var after = await ReadEventThumbnail(isolated, crossing.Time.AddMilliseconds(-40), clip, engine, default);
+                return IsColor(before, 0) && IsColor(after, 2);
+
+                static bool IsColor(System.Windows.Media.Imaging.BitmapSource? thumbnail, int channel)
+                {
+                    if (thumbnail is null) return false;
+                    var pixel = new byte[3];
+                    thumbnail.CopyPixels(new Int32Rect(80, 45, 1, 1), pixel, 3, 0);
+                    return pixel[channel] > 150 && pixel[2 - channel] < 60;
+                }
+            }).GetAwaiter().GetResult(), "event thumbnail selects the recorded frame nearest the event time");
             var player = new EventClipPlayer(this, crossing, "Fixture", engine, isolated);
             var controls = Descendants(player).ToArray();
             var slider = controls.OfType<Slider>().Single();
-            var play = controls.OfType<Button>().Single();
+            var play = controls.OfType<Button>().Single(button => Equals(button.Content, "Play"));
             var speed = controls.OfType<ComboBox>().Single();
             var surface = controls.OfType<TileVideoSurface>().Single();
             Exception? failure = null;
@@ -234,6 +273,11 @@ public partial class MainWindow
                 {
                     await WaitFor(() => surface.Source is not null && slider.Value > 0);
                     Check(slider.Maximum == 20, "crossing playback spans ten seconds before and after the event");
+                    var frameBounds = surface.FrameBounds;
+                    var overlayPixel = ReadVisualPixel(surface, surface.RenderSize,
+                        (int)(frameBounds.Left + frameBounds.Width / 4), (int)(frameBounds.Top + frameBounds.Height / 2));
+                    Check(overlayPixel.G > 90 && overlayPixel.G > overlayPixel.B,
+                        "the event player draws the saved detection box over its recording");
                     play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Check(Equals(play.Content, "Play"), "crossing playback pauses");
                     slider.Value = 12;

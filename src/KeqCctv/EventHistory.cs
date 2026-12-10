@@ -20,14 +20,27 @@ internal sealed class EventHistory
         Trim(now);
     }
 
-    public bool Accept(Alarm incoming, DateTimeOffset now)
+    public bool Accept(Alarm incoming, DateTimeOffset now) => Accept(incoming, now, out _);
+
+    public bool Accept(Alarm incoming, DateTimeOffset now, out Alarm? corroborated)
     {
+        corroborated = null;
         Trim(now);
-        foreach (var (previous, _) in recent)
+        for (var node = recent.First; node is not null; node = node.Next)
         {
+            var (previous, retainUntil) = node.Value;
             if (previous.CameraId != incoming.CameraId || previous.Kind != incoming.Kind) continue;
             if (incoming.Kind == "Person" && IsAiPerson(previous.Topic) != IsAiPerson(incoming.Topic) &&
-                (previous.Time - incoming.Time).Duration() <= CrossSourceWindow) return false;
+                (previous.Time - incoming.Time).Duration() <= CrossSourceWindow)
+            {
+                var sources = previous.ReportedSources | incoming.ReportedSources;
+                if (sources != previous.ReportedSources)
+                {
+                    corroborated = previous with { Sources = sources };
+                    node.Value = (corroborated, retainUntil);
+                }
+                return false;
+            }
             if (previous.Topic != incoming.Topic || previous.State != incoming.State ||
                 !string.IsNullOrEmpty(previous.SourceToken) && !string.IsNullOrEmpty(incoming.SourceToken) &&
                 previous.SourceToken != incoming.SourceToken) continue;

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using KeqCctv;
 
 internal static class DetectionChecks
@@ -51,6 +52,45 @@ internal static class DetectionChecks
             "video geometry uses the FFmpeg frame index and preserves pillarbox dimensions");
 
         CheckRfDetr(check);
+        CheckTrackIds(check);
+    }
+
+    private static void CheckTrackIds(Action<bool, string> check)
+    {
+        var tracker = new DetectionTrackIds();
+        var tick = Stopwatch.Frequency / 4;
+        DetectionBox Person(double x) => new(x, .3, .10, .16, Score: .9);
+        DetectionBox Car(double x) => new(x, .3, .10, .16, 2, .9, "car");
+
+        DetectionBox[] first = [Person(.20), Person(.45), Car(.20)];
+        tracker.SetIds(first, tick);
+        check(first.All(box => box.TrackId is > 0) && first.Select(box => box.TrackId).Distinct().Count() == 3,
+            "a camera assigns distinct numeric IDs to people and cars, even when their boxes overlap");
+
+        tracker.SetIds([Person(.29), Person(.36), Car(.20)], 2 * tick);
+        DetectionBox[] crossing = [Person(.27), Car(.20), Person(.38)];
+        tracker.SetIds(crossing, 3 * tick);
+        check(crossing[0].TrackId == first[1].TrackId && crossing[1].TrackId == first[2].TrackId &&
+            crossing[2].TrackId == first[0].TrackId,
+            "track IDs follow motion through a same-class crossing and stay separate across classes");
+
+        tracker.SetIds([], 4 * tick);
+        DetectionBox[] resumed = [Person(.56), Car(.20)];
+        tracker.SetIds(resumed, 5 * tick);
+        check(resumed[0].TrackId == first[0].TrackId && resumed[1].TrackId == first[2].TrackId,
+            "track IDs survive brief occlusion");
+
+        DetectionBox[] expired = [Person(.56)];
+        tracker.SetIds(expired, 12 * tick);
+        tracker.Reset();
+        DetectionBox[] reconnected = [Person(.56)];
+        tracker.SetIds(reconnected, 13 * tick);
+        var otherCamera = new DetectionTrackIds();
+        DetectionBox[] independent = [Person(.56)];
+        otherCamera.SetIds(independent, 13 * tick);
+        check(expired[0].TrackId > first[2].TrackId && reconnected[0].TrackId > expired[0].TrackId &&
+            independent[0].TrackId == first[0].TrackId,
+            "long gaps and reconnects retire tracks while each camera starts its own sequence");
     }
 
     private static void CheckRfDetr(Action<bool, string> check)
