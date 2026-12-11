@@ -188,14 +188,26 @@ public partial class MainWindow
             tile.SetDetections([]);
             return;
         }
-        tile.SetDetections(sample.Boxes.Select(box => DetectionGeometry.ToPaddedFrame(box, area)).ToArray());
+        tile.SetDetections(sample.Project(frame.Timestamp, area));
+    }
+
+    private sealed record OverlaySample(DetectionBox[] Boxes, DetectionMotion[] Motion, long Timestamp)
+    {
+        public DetectionBox[] Project(long timestamp, VideoFrameArea area)
+        {
+            var elapsed = timestamp - Timestamp;
+            if (elapsed < 0 || elapsed > DetectionFeed.MaximumBoxAge || Boxes.Length == 0) return [];
+            var projected = new DetectionBox[Boxes.Length];
+            for (var i = 0; i < projected.Length; i++)
+                projected[i] = DetectionGeometry.ToPaddedFrame(Motion[i].At(Boxes[i], elapsed), area);
+            return projected;
+        }
     }
 
     private sealed class DetectionFeed(TripwireLine? line, double confidence)
     {
-        private static readonly long FutureTolerance = Stopwatch.Frequency / 6;
-        private static readonly long MaximumAge = 3 * Stopwatch.Frequency / 2;
-        private readonly Queue<DetectionSample> samples = [];
+        public static readonly long MaximumBoxAge = 3 * Stopwatch.Frequency / 2;
+        private readonly Queue<OverlaySample> samples = [];
         private readonly TripwireTracker? tracker = line is { IsValid: true } ? new TripwireTracker(line, confidence) : null;
         private readonly DetectionTrackIds trackIds = new();
         private readonly Guid session = Guid.NewGuid();
@@ -221,12 +233,13 @@ public partial class MainWindow
                 tracker?.Reset();
                 trackIds.Reset();
             }
-            trackIds.SetIds(visible, sample.AcquiredTimestamp);
+            var motion = visible.Length == 0 ? [] : new DetectionMotion[visible.Length];
+            trackIds.SetIds(visible, sample.AcquiredTimestamp, motion);
             archive?.AddDetectionSample(cameraId, sample.AcquiredAt, visible);
             lock (samples)
             {
                 if (reconnected) samples.Clear();
-                samples.Enqueue(sample with { Boxes = visible });
+                samples.Enqueue(new OverlaySample(visible, motion, sample.AcquiredTimestamp));
                 while (samples.Count > 90) samples.Dequeue();
             }
             Volatile.Write(ref rate, sample.FramesPerSecond);
@@ -248,16 +261,16 @@ public partial class MainWindow
             yield return new Alarm(cameraId, sample.AcquiredAt, "Person", personTopic, DateTimeOffset.UtcNow);
         }
 
-        public DetectionSample? Match(long timestamp)
+        public OverlaySample? Match(long timestamp)
         {
             lock (samples)
             {
-                DetectionSample? match = null;
+                OverlaySample? match = null;
                 foreach (var sample in samples)
                 {
-                    var age = timestamp - sample.AcquiredTimestamp;
-                    if (age < -FutureTolerance) break;
-                    if (age <= MaximumAge) match = sample;
+                    var age = timestamp - sample.Timestamp;
+                    if (age < 0) break;
+                    if (age <= MaximumBoxAge) match = sample;
                 }
                 return match;
             }

@@ -69,10 +69,19 @@ internal static class DetectionChecks
 
         tracker.SetIds([Person(.29), Person(.36), Car(.20)], 2 * tick);
         DetectionBox[] crossing = [Person(.27), Car(.20), Person(.38)];
-        tracker.SetIds(crossing, 3 * tick);
+        var motion = new DetectionMotion[crossing.Length];
+        tracker.SetIds(crossing, 3 * tick, motion);
         check(crossing[0].TrackId == first[1].TrackId && crossing[1].TrackId == first[2].TrackId &&
             crossing[2].TrackId == first[0].TrackId,
             "track IDs follow motion through a same-class crossing and stay separate across classes");
+        var predicted = motion[2].At(crossing[2], tick / 2);
+        check(Math.Abs(predicted.X - .425) < .00001 && predicted.TrackId == crossing[2].TrackId && crossing[2].X == .38,
+            "display prediction follows a stable ID between detections without modifying the confirmed box");
+        check(motion[2].At(crossing[2], -tick) == crossing[2] &&
+              motion[2].At(crossing[2], Stopwatch.Frequency) == motion[2].At(crossing[2], 2 * Stopwatch.Frequency) &&
+              Math.Abs(new DetectionMotion(10, -10).At(crossing[2], tick).X - .9) < .00001 &&
+              new DetectionMotion(10, -10).At(crossing[2], tick).Y == 0,
+            "display prediction is bounded in time and stays within the video image");
 
         tracker.SetIds([], 4 * tick);
         DetectionBox[] resumed = [Person(.56), Car(.20)];

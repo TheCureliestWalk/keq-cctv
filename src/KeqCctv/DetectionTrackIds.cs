@@ -2,6 +2,19 @@ using System.Diagnostics;
 
 namespace KeqCctv;
 
+internal readonly record struct DetectionMotion(double XPerSecond, double YPerSecond)
+{
+    public DetectionBox At(DetectionBox box, long elapsedTicks)
+    {
+        var seconds = Math.Clamp(elapsedTicks / (double)Stopwatch.Frequency, 0, .45);
+        return box with
+        {
+            X = Math.Clamp(box.X + XPerSecond * seconds, 0, 1 - box.Width),
+            Y = Math.Clamp(box.Y + YPerSecond * seconds, 0, 1 - box.Height)
+        };
+    }
+}
+
 internal sealed class DetectionTrackIds
 {
     private static readonly long MaximumAge = 3 * Stopwatch.Frequency / 2;
@@ -10,7 +23,7 @@ internal sealed class DetectionTrackIds
 
     public void Reset() => tracks.Clear();
 
-    public void SetIds(DetectionBox[] boxes, long timestamp)
+    public void SetIds(DetectionBox[] boxes, long timestamp, Span<DetectionMotion> motion = default)
     {
         tracks.RemoveAll(track => timestamp - track.Timestamp > MaximumAge);
         var tracksByClass = tracks.ToLookup(track => (track.Box.ClassId, track.Box.Label));
@@ -18,7 +31,7 @@ internal sealed class DetectionTrackIds
         {
             var indexes = group.ToArray();
             var candidates = tracksByClass[group.Key].ToArray();
-            Match(candidates, indexes, boxes, timestamp);
+            Match(candidates, indexes, boxes, timestamp, motion);
             foreach (var index in indexes)
             {
                 if (boxes[index].TrackId.HasValue) continue;
@@ -28,7 +41,8 @@ internal sealed class DetectionTrackIds
         }
     }
 
-    private static void Match(Track[] candidates, int[] indexes, DetectionBox[] boxes, long timestamp)
+    private static void Match(Track[] candidates, int[] indexes, DetectionBox[] boxes, long timestamp,
+        Span<DetectionMotion> motion)
     {
         if (candidates.Length == 0) return;
         var unmatchedCost = candidates.Length + 1d;
@@ -57,6 +71,7 @@ internal sealed class DetectionTrackIds
             var track = candidates[row];
             boxes[index] = boxes[index] with { TrackId = track.Box.TrackId };
             track.Advance(boxes[index], timestamp);
+            if (!motion.IsEmpty) motion[index] = new DetectionMotion(track.VelocityX, track.VelocityY);
         }
     }
 

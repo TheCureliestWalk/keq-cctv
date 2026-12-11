@@ -48,6 +48,11 @@ public partial class MainWindow
         Check(!feed.Add(camera, before with { AcquiredTimestamp = stamp + Stopwatch.Frequency, Connection = 2 },
                 EventHistory.AiPersonTopic).Any(),
             "the first frame after reconnect cannot report a crossing from an earlier connection");
+        var reconnectedAt = stamp + Stopwatch.Frequency;
+        Check(feed.Match(reconnectedAt - 1) is null &&
+              feed.Match(reconnectedAt)?.Motion.Single() == default(DetectionMotion) &&
+              feed.Match(reconnectedAt + 2 * Stopwatch.Frequency) is null,
+            "live overlays exclude future and stale samples and discard velocity on reconnect");
     }
 
     private void TestDetectionSettings()
