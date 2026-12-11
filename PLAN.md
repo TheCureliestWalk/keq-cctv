@@ -177,3 +177,9 @@ Implementation approved 2026-12-11. Store overlay samples separately from video 
 - [x] Decode the recorder's zero-based channel in search results while retaining one-based channels for search requests and playback. The regression fixture verifies that the index excludes neighboring channels and snapshots.
 - [x] Verified on 2026-12-11. The physical NVR returned 146 recordings for Channel 6 and Keq CCTV's replay engine decoded a frame over RTSP. All 184 core checks and 121 WPF smoke checks passed. The running app locked the standard Release executable. The Release build in `src/KeqCctv/bin/NvrFix` passed with zero warnings and errors.
 - [x] Built the staged changes in isolation with the standard Release command. The build had zero warnings and errors, and all 144 core checks in that snapshot passed.
+
+## NVR fallback in the event player
+
+- [x] Double-click or press Enter on an event without a playable PC clip to load NVR footage for that camera. The event player searches from 10 seconds before the event through 10 seconds after it, shows gaps and recorder errors, honors PC-only playback, and keeps annotated export available for local clips.
+- [x] Verified on 2026-12-11 with a saved Channel 6 event and an empty PC archive. The dialog decoded footage from the physical recorder, paused, sought to a new position, resumed at quarter speed, and released the decoder on close. PC-only mode kept the dialog on local playback. All 184 workspace core checks and 121 WPF smoke checks passed. The running app locked the normal executable. The Release build in `src/KeqCctv/bin/NvrFix` passed with zero warnings and errors.
+- [x] Verified the staged snapshot with the standard Release command, all 144 core checks, and the same physical NVR event playback test.

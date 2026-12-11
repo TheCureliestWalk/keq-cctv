@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -63,7 +64,8 @@ public partial class MainWindow
             return;
         }
         eventClipPlayer?.Close();
-        var player = new EventClipPlayer(this, row.Alarm, row.Camera, engine, archive);
+        var recorderCamera = localPlaybackOnly ? null : settings.Cameras.Find(camera => camera.Id == row.Alarm.CameraId);
+        var player = new EventClipPlayer(this, row.Alarm, row.Camera, engine, archive, recorderCamera);
         eventClipPlayer = player;
         player.Closed += (_, _) => { if (ReferenceEquals(eventClipPlayer, player)) eventClipPlayer = null; };
         player.Show();
@@ -73,6 +75,8 @@ public partial class MainWindow
     {
         private readonly string engine;
         private readonly Archive archive;
+        private readonly Camera? recorderCamera;
+        private readonly int recorderOffset;
         private readonly Tile tile;
         private readonly PlaybackClock clock = new();
         private readonly CancellationTokenSource lifetime = new();
@@ -87,18 +91,23 @@ public partial class MainWindow
         private readonly TextBlock timestamp = new() { VerticalAlignment = VerticalAlignment.Center, MinWidth = 92 };
         private readonly TextBlock information = new() { TextWrapping = TextWrapping.Wrap };
         private EventClip? clip;
+        private IReadOnlyList<Clip> recorderClips = [];
         private IDisposable? lease;
         private Replay? replay;
+        private Clip? replayClip;
         private bool playRequested, updating, closed;
         private double Rate => rates.SelectedIndex switch { 1 => .5, 2 => .25, _ => 1 };
         public Alarm Alarm { get; }
         public Task DecoderCompletion { get; private set; } = Task.CompletedTask;
 
-        public EventClipPlayer(MainWindow owner, Alarm alarm, string camera, string engine, Archive archive)
+        public EventClipPlayer(MainWindow owner, Alarm alarm, string camera, string engine, Archive archive,
+            Camera? recorderCamera = null)
         {
             Alarm = alarm;
             this.engine = engine;
             this.archive = archive;
+            this.recorderCamera = recorderCamera;
+            recorderOffset = owner.settings.RecorderOffsetMinutes;
             Owner = owner;
             Title = $"{camera} event clip";
             Width = 850;
@@ -172,27 +181,32 @@ public partial class MainWindow
                     await Task.Delay(TimeSpan.FromSeconds(2), token);
                 }
                 if (closed) return;
-                if (result.Coverage is not { } coverage)
-                {
-                    var message = result.Availability == EventClipAvailability.Expired
-                        ? "This event’s recording has expired." : "No local recording is available for this event.";
-                    tile.Reset(message);
-                    information.Text = "Use Jump to event on the camera wall to check recorder footage.";
-                    return;
-                }
-
-                lease = archive.Storage.Pin(coverage.File);
+                if (result.Coverage is { } coverage) lease = archive.Storage.Pin(coverage.File);
                 if (lease is null)
                 {
-                    tile.Reset("Could not open the event recording.");
-                    return;
+                    if (recorderCamera is { } camera && Recorder.Channel(camera) is int channel)
+                    {
+                        await LoadRecorderClips(camera, channel, result, token);
+                        if (closed || recorderClips.Count == 0) return;
+                        result = result with { Coverage = null };
+                    }
+                    else
+                    {
+                        tile.Reset(result.Availability == EventClipAvailability.Expired
+                            ? "This event’s recording has expired." : result.Coverage is null
+                                ? "No local recording is available for this event." : "Could not open the event recording.");
+                        information.Text = "";
+                        return;
+                    }
                 }
+
                 clip = result;
-                information.Text = result.Availability == EventClipAvailability.Partial
-                    ? "Partial recording. Missing footage appears as a gap during playback." : "";
+                information.Text = lease is null ? "Playing footage from the NVR."
+                    : result.Availability == EventClipAvailability.Partial
+                        ? "Partial recording. Missing footage appears as a gap during playback." : "";
                 progress.Maximum = (result.WindowEnd - result.WindowStart).TotalSeconds;
                 progress.IsEnabled = play.IsEnabled = rates.IsEnabled = true;
-                export.IsEnabled = true;
+                export.IsEnabled = lease is not null;
                 playRequested = true;
                 UpdateControlLabel();
                 Reposition(result.WindowStart);
@@ -202,6 +216,30 @@ public partial class MainWindow
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 if (!closed) tile.Reset("Could not read the event recording.");
+            }
+        }
+
+        private async Task LoadRecorderClips(Camera camera, int channel, EventClip window, CancellationToken token)
+        {
+            using var device = Recorder.For(camera, recorderOffset);
+            if (device is null)
+            {
+                tile.Reset("The camera is not configured for NVR playback.");
+                information.Text = "";
+                return;
+            }
+            tile.Reset("Checking NVR recordings…");
+            information.Text = "";
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(16));
+            try
+            {
+                recorderClips = await device.Index(channel, window.WindowStart, window.WindowEnd, timeout.Token);
+                if (!closed && recorderClips.Count == 0) tile.Reset("No NVR footage covers this event.");
+            }
+            catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException)
+            {
+                if (!closed) tile.Reset(error is IOException ? error.Message : "Could not load recordings from the NVR.");
             }
         }
 
@@ -250,7 +288,7 @@ public partial class MainWindow
 
         private void RenderClip()
         {
-            if (seek.IsEnabled || clip is not { Coverage: { } coverage } current) return;
+            if (seek.IsEnabled || clip is not { } current) return;
             var position = clock.Now;
             if (position >= current.WindowEnd)
             {
@@ -266,18 +304,24 @@ public partial class MainWindow
             updating = false;
             if (position >= current.WindowEnd) return;
 
-            if (!current.AvailableRanges.Any(range => range.Start <= position && position < range.End))
+            var coverage = current.Coverage is { } local
+                ? current.AvailableRanges.Any(range => range.Start <= position && position < range.End) ? local : null
+                : Archive.Find(recorderClips, position);
+            if (coverage is null)
             {
+                if (replay is not null && current.Coverage is null) tile.Reset("Recording gap");
                 StopReplay();
                 tile.SetStatus("Recording gap", true);
                 if (playRequested && !clock.Playing) clock.Set(position, true, Rate);
                 return;
             }
-            if (replay is null)
+            if (replay is null || replayClip != coverage)
             {
+                StopReplay();
                 clock.Set(position, false, Rate);
                 tile.Reset("Loading recording…");
-                replay = new Replay(engine, coverage, position, clock, detectionArchive: archive,
+                replayClip = coverage;
+                replay = new Replay(engine, coverage, position, clock, recorderCamera, recorderOffset, detectionArchive: archive,
                     detectionCamera: Alarm.CameraId);
             }
             if (replay.Failed)
@@ -290,7 +334,7 @@ public partial class MainWindow
             }
             using var frame = replay.Frames.Take(long.MaxValue);
             if (frame is not null) tile.Show(frame);
-            if (tile.ShowingVideo) tile.SetStatus("Event playback", false);
+            if (tile.ShowingVideo) tile.SetStatus(coverage.NvrChannel is null ? "Event playback" : "NVR playback", false);
             if (playRequested && !clock.Playing && replay.HasFrame) clock.Set(position, true, Rate);
         }
 
@@ -298,6 +342,7 @@ public partial class MainWindow
         {
             if (replay is not { } previous) return;
             replay = null;
+            replayClip = null;
             previous.Dispose();
             stoppedReplays.RemoveAll(task => task.IsCompleted);
             stoppedReplays.Add(previous.Completion);
