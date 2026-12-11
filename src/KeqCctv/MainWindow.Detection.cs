@@ -84,9 +84,9 @@ public partial class MainWindow
         var sources = new List<(Guid Id, string Url, DetectionRegion? Crop, DetectionFeed Feed)>();
         foreach (var camera in settings.Cameras)
         {
-            if (DeviceAddress.DetectionStream(camera) is not { } stream) continue;
+            if (!camera.AiDetection || DeviceAddress.DetectionStream(camera) is not { } stream) continue;
             var crop = camera.DetectionCrop is { IsValid: true } valid ? valid : null;
-            var feed = new DetectionFeed(camera.Tripwire, confidence);
+            var feed = new DetectionFeed(camera.Tripwire, confidence, camera.AiTracking);
             detectionFeeds.Add(camera.Id, feed);
             sources.Add((camera.Id, DeviceAddress.Stream(camera with { Stream = stream }), crop, feed));
         }
@@ -199,12 +199,12 @@ public partial class MainWindow
             if (elapsed < 0 || elapsed > DetectionFeed.MaximumBoxAge || Boxes.Length == 0) return [];
             var projected = new DetectionBox[Boxes.Length];
             for (var i = 0; i < projected.Length; i++)
-                projected[i] = DetectionGeometry.ToPaddedFrame(Motion[i].At(Boxes[i], elapsed), area);
+                projected[i] = DetectionGeometry.ToPaddedFrame(Motion.Length == 0 ? Boxes[i] : Motion[i].At(Boxes[i], elapsed), area);
             return projected;
         }
     }
 
-    private sealed class DetectionFeed(TripwireLine? line, double confidence)
+    private sealed class DetectionFeed(TripwireLine? line, double confidence, bool trackingEnabled = true)
     {
         public static readonly long MaximumBoxAge = 3 * Stopwatch.Frequency / 2;
         private readonly Queue<OverlaySample> samples = [];
@@ -219,6 +219,7 @@ public partial class MainWindow
         public string Status => Volatile.Read(ref status);
         public double Rate => Volatile.Read(ref rate);
         public bool HasTripwire => tracker is not null;
+        public bool TrackingEnabled => trackingEnabled;
 
         public void SetStatus(string value) => Volatile.Write(ref status, value);
 
@@ -233,8 +234,8 @@ public partial class MainWindow
                 tracker?.Reset();
                 trackIds.Reset();
             }
-            var motion = visible.Length == 0 ? [] : new DetectionMotion[visible.Length];
-            trackIds.SetIds(visible, sample.AcquiredTimestamp, motion);
+            var motion = TrackingEnabled && visible.Length > 0 ? new DetectionMotion[visible.Length] : [];
+            if (TrackingEnabled) trackIds.SetIds(visible, sample.AcquiredTimestamp, motion);
             archive?.AddDetectionSample(cameraId, sample.AcquiredAt, visible);
             lock (samples)
             {

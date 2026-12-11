@@ -10,7 +10,7 @@ internal sealed record Camera(
     Guid Id, string Name, string Stream, string Onvif, string Username, string Password,
     string SourceToken, bool Record, int DelayMs, int? RecorderChannel = null,
     string MainStream = "", string SubStream = "", DetectionRegion? DetectionCrop = null,
-    TripwireLine? Tripwire = null);
+    TripwireLine? Tripwire = null, bool AiDetection = true, bool AiTracking = true);
 
 internal sealed record Settings(string Ffmpeg, string Archive, List<Camera> Cameras,
     StoragePolicy? Quota = null, int RecorderOffsetMinutes = 420,

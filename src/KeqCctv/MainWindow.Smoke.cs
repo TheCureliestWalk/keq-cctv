@@ -20,6 +20,7 @@ public partial class MainWindow
         Check(WelcomePanel.Visibility == Visibility.Visible && Wall.Visibility == Visibility.Hidden,
             "first launch offers recorder setup");
         TestRecorderDialog();
+        TestAiTools();
         TestTileImagePresets();
         TestTileZoom();
         TestDetectionArea();

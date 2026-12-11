@@ -58,7 +58,12 @@ CREATE TABLE IF NOT EXISTS settings (
         }
         for (var i = 0; i < cameras.Count; i++)
         {
-            var camera = cameras[i];
+            var camera = cameras[i] with
+            {
+                AiDetection = BoolValue(values, CameraAiKey(cameras[i]), true),
+                AiTracking = BoolValue(values, CameraTrackingKey(cameras[i]), true)
+            };
+            cameras[i] = camera;
             if (!values.TryGetValue(DoorwayKey(camera), out var text)) continue;
             try
             {
@@ -133,8 +138,12 @@ CREATE TABLE IF NOT EXISTS settings (
             Add(setting: "ai_detector", value: settings.AiDetector.ToString());
             Add(setting: "rfdetr_model", value: settings.RfDetrModel);
             foreach (var camera in settings.Cameras)
+            {
+                if (!camera.AiDetection) Add(CameraAiKey(camera), 0);
+                if (!camera.AiTracking) Add(CameraTrackingKey(camera), 0);
                 if (camera.DetectionCrop is not null || camera.Tripwire is not null)
                     Add(DoorwayKey(camera), JsonSerializer.Serialize(new Doorway(camera.DetectionCrop, camera.Tripwire)));
+            }
             transaction.Commit();
 
             void Add(string setting, object? value)
@@ -185,6 +194,8 @@ CREATE TABLE IF NOT EXISTS settings (
     }
 
     private static string DoorwayKey(Camera camera) => $"doorway:{camera.Id:N}";
+    private static string CameraAiKey(Camera camera) => $"camera_ai:{camera.Id:N}";
+    private static string CameraTrackingKey(Camera camera) => $"camera_tracking:{camera.Id:N}";
 
     private static string Value(Dictionary<string, string> values, string key, string fallback) =>
         values.TryGetValue(key, out var value) ? value : fallback;

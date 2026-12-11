@@ -21,6 +21,7 @@
     <Compile Include="../src/KeqCctv/DetectionGeometry.cs" Link="DetectionGeometry.cs" />
     <Compile Include="../src/KeqCctv/DetectionModels.cs" Link="DetectionModels.cs" />
     <Compile Include="../src/KeqCctv/DetectionTrackIds.cs" Link="DetectionTrackIds.cs" />
+    <Compile Include="../src/KeqCctv/TrainingDataset.cs" Link="TrainingDataset.cs" />
     <Compile Include="../src/KeqCctv/RfDetrModel.cs" Link="RfDetrModel.cs" />
     <Compile Include="../src/KeqCctv/TripwireTracker.cs" Link="TripwireTracker.cs" />
     <Compile Include="../src/KeqCctv/RecordedDetections.cs" Link="RecordedDetections.cs" />

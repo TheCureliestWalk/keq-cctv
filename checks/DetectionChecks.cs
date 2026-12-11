@@ -53,6 +53,49 @@ internal static class DetectionChecks
 
         CheckRfDetr(check);
         CheckTrackIds(check);
+        CheckTraining(check);
+    }
+
+    private static void CheckTraining(Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("KeqCctv-TrainingChecks-");
+        try
+        {
+            var database = Path.Combine(root.FullName, "settings.db");
+            var ordinary = new Camera(Guid.NewGuid(), "Camera 1", "", "", "", "", "", false, 0);
+            var restricted = ordinary with { Id = Guid.NewGuid(), Name = "Camera 2", AiDetection = false, AiTracking = false };
+            ConfigStore.Save(database, Settings.Defaults with { Cameras = [ordinary, restricted] });
+            var loaded = ConfigStore.Load(database).Cameras;
+            check(loaded[0].AiDetection && loaded[0].AiTracking && !loaded[1].AiDetection && !loaded[1].AiTracking,
+                "per-camera AI choices round trip through SQLite and older defaults stay enabled");
+
+            var dataset = new TrainingDataset(Path.Combine(root.FullName, "training"));
+            var box = new TrainingBox("forklift", .25, .25, .25, .25);
+            var draft = dataset.Capture("Camera", output => output.WriteByte(0));
+            dataset.SaveBoxes(draft.Id, [box], reviewed: false);
+            for (var i = 0; i < 3; i++)
+            {
+                var image = dataset.Capture("Camera", output => output.WriteByte(0));
+                dataset.SaveBoxes(image.Id, i == 2 ? [] : [box], reviewed: true);
+            }
+            var reopened = new TrainingDataset(Path.Combine(root.FullName, "training"));
+            check(reopened.List().Count(image => image.Reviewed) == 3 && reopened.ReadBoxes(draft.Id).SequenceEqual([box]),
+                "reviewed positives, negatives and saved drafts survive reopening the dataset");
+            var destination = Path.Combine(root.FullName, "export");
+            var config = reopened.Export(destination, default);
+            var labels = Directory.GetFiles(Path.Combine(destination, "labels"), "*.txt", SearchOption.AllDirectories)
+                .Select(File.ReadAllText).ToArray();
+            check(File.ReadAllText(config).Contains("forklift", StringComparison.Ordinal) &&
+                labels.Length == 3 && labels.Count(label => label.Trim() == "0 0.375 0.375 0.25 0.25") == 2 &&
+                labels.Count(string.IsNullOrEmpty) == 1 && Directory.GetFiles(Path.Combine(destination, "images", "val")).Length == 1,
+                "YOLO export uses normalized center boxes and separate validation, including negative samples and excluding drafts");
+            var names = YoloPersonModel.ParseCustomLabels("[\"forklift\",\"car\"]");
+            var letterbox = new DetectionLetterbox(new VideoFrameArea(0, 0, MediaEngine.Width, MediaEngine.Height), 640, 640);
+            var detection = YoloPersonModel.ReadBoxes([10, 200, 180, 400, .99f, 0], [1, 1, 6], letterbox, labels: names).Single();
+            check(detection.Label == "forklift" && (new Alarm(ordinary.Id, DateTimeOffset.UtcNow, "Entered", detection.Label)).DisplayKind == "Forklift entered",
+                "custom class zero preserves its label through inference and the crossing event");
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     private static void CheckTrackIds(Action<bool, string> check)

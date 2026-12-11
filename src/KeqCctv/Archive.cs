@@ -26,7 +26,7 @@ internal sealed record Alarm(Guid CameraId, DateTimeOffset Time, string Kind, st
 
     public string DisplayTime => Time.ToLocalTime().ToString("dd MMM  HH:mm:ss");
     public string DisplayKind => Kind is "Entered" or "Exited"
-        ? $"{(Topic == "car" ? "Car" : "Person")} {Kind.ToLowerInvariant()}" : Kind;
+        ? $"{(Topic.Length == 0 ? "Object" : char.ToUpperInvariant(Topic[0]) + Topic[1..])} {Kind.ToLowerInvariant()}" : Kind;
 
     public override string ToString() => $"{DisplayKind} at {Time:O}";
 }

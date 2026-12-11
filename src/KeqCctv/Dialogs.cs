@@ -304,7 +304,8 @@ internal sealed class CameraForm : Form
             var device = string.IsNullOrWhiteSpace(address.Text) ? "" : Onvif.DeviceUrl(address.Text.Trim());
             var selected = new Camera(id, name.Text.Trim(), stream.AbsoluteUri, device, username.Text.Trim(), password.Password,
                 source.Text.Trim(), record.IsChecked == true, milliseconds, recorderChannel,
-                main?.AbsoluteUri ?? "", sub?.AbsoluteUri ?? "", previous?.DetectionCrop, previous?.Tripwire);
+                main?.AbsoluteUri ?? "", sub?.AbsoluteUri ?? "", previous?.DetectionCrop, previous?.Tripwire,
+                previous?.AiDetection ?? true, previous?.AiTracking ?? true);
             if (previous is not null && selected.SourceToken == previous.SourceToken &&
                 (Recorder.Channel(selected) != Recorder.Channel(previous) || !device.Equals(previous.Onvif, StringComparison.OrdinalIgnoreCase)))
                 selected = selected with { SourceToken = "" };

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.ML.OnnxRuntime;
 
@@ -52,6 +53,7 @@ internal sealed class YoloPersonModel : IObjectDetectionModel
     private readonly long[] inputShape;
     private readonly float[] input;
     private readonly string[] inputNames, outputNames;
+    private readonly string[]? customLabels;
 
     public YoloPersonModel(string modelPath)
     {
@@ -72,8 +74,9 @@ internal sealed class YoloPersonModel : IObjectDetectionModel
                 throw IncompatibleOutput();
 
             var metadata = session.ModelMetadata.CustomMetadataMap;
+            if (metadata.TryGetValue("keq_classes", out var classes)) customLabels = ParseCustomLabels(classes);
             if (metadata.TryGetValue("task", out var task) && task != "detect" ||
-                metadata.TryGetValue("names", out var names) &&
+                customLabels is null && metadata.TryGetValue("names", out var names) &&
                     !Regex.IsMatch(names, "(?:^|[,{])\\s*['\"]?0['\"]?\\s*:\\s*['\"]person['\"]", RegexOptions.IgnoreCase))
                 throw new InvalidDataException("Use a YOLO26n detection model with person as class 0.");
             var size = metadata.TryGetValue("imgsz", out var sizeText)
@@ -121,9 +124,9 @@ internal sealed class YoloPersonModel : IObjectDetectionModel
         using var outputs = session.Run(options, inputNames, [tensor], outputNames);
         var value = outputs.Single();
         var shape = value.GetTensorTypeAndShape().Shape;
-        if (!IsOutputShape(shape)) throw IncompatibleOutput();
+        if (!IsOutputShape(shape) || customLabels is not null && shape[2] != 6) throw IncompatibleOutput();
         return validateOnly ? Array.Empty<DetectionBox>()
-            : ReadBoxes(value.GetTensorDataAsSpan<float>(), shape, letterbox, (float)Math.Clamp(confidence, 0.05, 1));
+            : ReadBoxes(value.GetTensorDataAsSpan<float>(), shape, letterbox, (float)Math.Clamp(confidence, 0.05, 1), customLabels);
     }
 
     private static bool IsOutputShape(ReadOnlySpan<long> shape, bool allowDynamic = false) =>
@@ -135,8 +138,21 @@ internal sealed class YoloPersonModel : IObjectDetectionModel
     private static InvalidDataException IncompatibleOutput() =>
         new("The model must return YOLO detection rows [1, N, 6] or raw COCO scores [1, 84, N].");
 
+    internal static string[] ParseCustomLabels(string metadata)
+    {
+        try
+        {
+            if (JsonSerializer.Deserialize<string[]>(metadata) is { Length: > 0 } names &&
+                names.All(name => !string.IsNullOrWhiteSpace(name) && name.Length <= 48 && !name.Any(char.IsControl)) &&
+                names.Distinct(StringComparer.OrdinalIgnoreCase).Count() == names.Length)
+                return names.Select(name => name.Trim().ToLowerInvariant()).ToArray();
+        }
+        catch (JsonException) { }
+        throw new InvalidDataException("The trained detector has invalid class names.");
+    }
+
     internal static IReadOnlyList<DetectionBox> ReadBoxes(ReadOnlySpan<float> values, ReadOnlySpan<long> shape,
-        DetectionLetterbox letterbox, float confidence = 0.25f)
+        DetectionLetterbox letterbox, float confidence = 0.25f, string[]? labels = null)
     {
         if (!IsOutputShape(shape)) throw IncompatibleOutput();
         var boxes = new List<DetectionBox>();
@@ -147,9 +163,10 @@ internal sealed class YoloPersonModel : IObjectDetectionModel
                 var score = values[offset + 4];
                 if (!IsConfident(score, confidence)) continue;
                 var classId = (int)values[offset + 5];
+                if (labels is not null && (classId < 0 || classId >= labels.Length)) continue;
                 if (letterbox.Unpad(values[offset], values[offset + 1], values[offset + 2], values[offset + 3]) is { } box)
                     boxes.Add(new DetectionBox(box.X, box.Y, box.Width, box.Height,
-                        classId, score, ClassName(classId)));
+                        classId, score, labels is null ? ClassName(classId) : labels[classId]));
             }
             boxes.Sort((a, b) => b.Score.CompareTo(a.Score));
             return boxes;

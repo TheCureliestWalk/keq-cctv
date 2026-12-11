@@ -42,6 +42,7 @@
      </Button>
      <ToggleButton x:Name="AiToggle" Click="AiToggle_Click" Content="AI Detection" Style="{StaticResource HeaderToggle}"
       Margin="0,0,5,0" AutomationProperties.Name="AI Detection"/>
+     <Button Content="AI Tools" Click="AiTools_Click" Style="{StaticResource Quiet}" Margin="0,0,5,0"/>
      <Button Content="Settings" Click="Settings_Click" Style="{StaticResource Quiet}"/>
     </StackPanel>
    </Grid>
