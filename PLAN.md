@@ -183,3 +183,19 @@ Implementation approved 2026-12-11. Store overlay samples separately from video 
 - [x] Double-click or press Enter on an event without a playable PC clip to load NVR footage for that camera. The event player searches from 10 seconds before the event through 10 seconds after it, shows gaps and recorder errors, honors PC-only playback, and keeps annotated export available for local clips.
 - [x] Verified on 2026-12-11 with a saved Channel 6 event and an empty PC archive. The dialog decoded footage from the physical recorder, paused, sought to a new position, resumed at quarter speed, and released the decoder on close. PC-only mode kept the dialog on local playback. All 184 workspace core checks and 121 WPF smoke checks passed. The running app locked the normal executable. The Release build in `src/KeqCctv/bin/NvrFix` passed with zero warnings and errors.
 - [x] Verified the staged snapshot with the standard Release command, all 144 core checks, and the same physical NVR event playback test.
+
+## Playback tab crash fix plan
+
+Investigated 2026-12-11. The goal is to open Playback with the Events pane populated and keep event names readable to Windows UI Automation. This is a C# and WPF fix in the event model and event list. The crash occurs during WPF layout and can surface whenever an automation client queries event rows.
+
+### Confirmed cause
+
+- [x] Analyzed the two Windows crash dumps from 11:16 and 11:17 local time. Both show `InsufficientExecutionStackException` on the UI thread. WPF `ItemAutomationPeer.GetNameCore()` calls `EventRow.ToString()`, which formats the nested `Alarm`. The generated `Alarm.PrintMembers()` follows the public `Alarm.Identity` property, which returns the same alarm or an alarm copy that points to itself. Formatting repeats until the stack runs out. [Microsoft .NET dump analysis](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/dotnet-dump)
+- [x] Reproduced on the `NvrFix` Release binary in an isolated STA WPF probe. Direct `Alarm.ToString()` and `FrameworkElementAutomationPeer.GetName()` on a `ListBoxItem` both failed for legacy alarms and alarms confirmed by both camera and AI. The probe used synthetic events and required no recorder connection.
+
+### Implementation and verification
+
+- [ ] Add a core regression in `checks/PlanChecks.cs`. For fixed-time legacy and camera-plus-AI alarms, assert that `Alarm.ToString()` returns `"Person at 2026-12-11T04:16:31.0000000+00:00"`. Verify that `Identity` still strips source flags for deduplication, `ReportedSources` still reports both flags on the corroborated alarm, and serializing an alarm still omits `Identity`.
+- [ ] Extend the Playback smoke test in `src/KeqCctv/MainWindow.Smoke.cs`. Populate the Events pane with both alarm variants, click Playback, realize the event list containers, and read each item's name with its WPF automation peer. Assert each equals `$"{row.Kind}, {row.Camera}, {row.Time}"`. Return to Live and open Playback again. Run both regressions on the unfixed build first and confirm the formatting exception.
+- [ ] In `src/KeqCctv/Archive.cs`, override `Alarm.ToString()` with `$"{DisplayKind} at {Time:O}"`. In `src/KeqCctv/MainWindow.xaml.cs`, override `EventRow.ToString()` with `$"{Kind}, {Camera}, {Time}"`. Keep the text independent of record-generated formatting and event identity so WPF can derive a useful name directly from the item.
+- [ ] After each code change, run `dotnet build .\src\KeqCctv\KeqCctv.csproj -c Release`. Run `dotnet run --project .\checks\KeqCctv.Checks.csproj -c Release` and the Release app with `--smoke-test`. Verify repeated Live and Playback transitions with a UI Automation client querying rows, including PC-only and NVR playback. Confirm that event rows still show their source icons and open an event clip. Record the results here and commit the targeted changes.
