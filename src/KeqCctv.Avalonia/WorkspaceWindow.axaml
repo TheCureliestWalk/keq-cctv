@@ -1,0 +1,84 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:automation="using:Avalonia.Automation"
+        x:Class="KeqCctv.Desktop.WorkspaceWindow"
+        Title="Keq CCTV · Camera Workspace" Width="1392" Height="864" MinWidth="980" MinHeight="680">
+  <Grid RowDefinitions="66,*,32">
+    <Border Background="{StaticResource Rail}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="19,0">
+      <Grid ColumnDefinitions="*,Auto,*">
+        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+          <Border Width="16" Height="16" BorderThickness="2" CornerRadius="3" BorderBrush="{StaticResource Live}" />
+          <TextBlock Text="Keq CCTV" FontSize="21" FontWeight="SemiBold" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button x:Name="LiveMode" Classes="command active" Content="Live" />
+          <Button x:Name="PlaybackMode" Classes="command" Content="Playback" />
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="14">
+          <TextBlock x:Name="ClockText" Classes="data" Foreground="{StaticResource Live}" VerticalAlignment="Center" />
+          <Button x:Name="EventsToggle" Classes="command" Content="Events" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" x:Name="Workspace" ColumnDefinitions="196,*,246">
+      <Border Grid.Column="0" Background="{StaticResource Rail}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="12">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="11">
+          <TextBlock Text="Cameras" FontSize="16" FontWeight="SemiBold" />
+          <TextBox Grid.Row="1" x:Name="Search" PlaceholderText="Find a camera" automation:AutomationProperties.Name="Find a camera" />
+          <ListBox Grid.Row="2" x:Name="Cameras" automation:AutomationProperties.Name="Cameras" />
+        </Grid>
+      </Border>
+
+      <Grid Grid.Column="1" Margin="14,10" RowDefinitions="42,*,Auto" RowSpacing="9">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+            <TextBlock x:Name="WallTitle" Text="Camera wall" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock x:Name="CameraCount" Classes="caption" VerticalAlignment="Center" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <Button x:Name="OneTile" Classes="command" Content="1" automation:AutomationProperties.Name="One camera" />
+            <Button x:Name="FourTiles" Classes="command active" Content="2 × 2" automation:AutomationProperties.Name="Four cameras" />
+            <Button x:Name="NineTiles" Classes="command" Content="3 × 3" automation:AutomationProperties.Name="Nine cameras" />
+            <Button x:Name="PreviousPage" Classes="command" Content="‹" automation:AutomationProperties.Name="Previous cameras" />
+            <TextBlock x:Name="PageText" Classes="data" VerticalAlignment="Center" />
+            <Button x:Name="NextPage" Classes="command" Content="›" automation:AutomationProperties.Name="Next cameras" />
+          </StackPanel>
+        </Grid>
+        <UniformGrid x:Name="Wall" Grid.Row="1" Columns="2" Rows="2" />
+        <Border x:Name="PlaybackPanel" Grid.Row="2" IsVisible="False" Background="{StaticResource Rail}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="11,8">
+          <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+            <Grid ColumnDefinitions="*,Auto">
+              <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="5">
+                <Button x:Name="PlayPause" Classes="command" Content="Play" MinWidth="64" />
+                <Button x:Name="Back" Classes="command" Content="−15 s" />
+                <Button x:Name="Forward" Classes="command" Content="+15 s" />
+                <DatePicker x:Name="PlaybackDate" DayFormat="dd" MonthFormat="MMM" YearFormat="yyyy" automation:AutomationProperties.Name="Playback date" />
+                <ComboBox x:Name="Source" SelectedIndex="0" automation:AutomationProperties.Name="Playback source">
+                  <ComboBoxItem Content="NVR, then PC" />
+                  <ComboBoxItem Content="PC archive only" />
+                </ComboBox>
+              </WrapPanel>
+              <TextBlock Grid.Column="1" x:Name="PositionText" Classes="data" VerticalAlignment="Center" />
+            </Grid>
+            <Slider Grid.Row="1" x:Name="Timeline" Minimum="0" Maximum="86399" automation:AutomationProperties.Name="Playback position" />
+            <Grid Grid.Row="2" x:Name="CoverageGrid" ColumnDefinitions="*,Auto" />
+          </Grid>
+        </Border>
+      </Grid>
+
+      <Border Grid.Column="2" x:Name="EventRail" Background="{StaticResource Rail}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Padding="12">
+        <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+          <TextBlock Text="Events" FontSize="16" FontWeight="SemiBold" />
+          <TextBlock x:Name="EventCount" Grid.Row="1" Classes="caption" />
+          <ListBox x:Name="EventList" Grid.Row="2" automation:AutomationProperties.Name="Recorded events" />
+          <Button x:Name="JumpEvent" Grid.Row="3" Content="Jump to event" Classes="command" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" IsEnabled="False" />
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="2" Background="{StaticResource Rail}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,0">
+      <TextBlock x:Name="StatusText" Classes="caption" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+    </Border>
+  </Grid>
+</Window>

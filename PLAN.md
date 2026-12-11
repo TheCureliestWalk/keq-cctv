@@ -219,3 +219,11 @@ Started 2026-12-11. Add and run the core and WPF regressions before changing eit
 - [ ] Collect representative camera footage and compare precision and recall on unseen images before depending on the custom model for alerts.
 
 The end-to-end workflow probe also exercised the C# training process from a reviewed SQLite dataset, verified ONNX validation and model library storage, and reloaded the selected path from a separate SQLite settings database.
+
+## Avalonia camera workspace
+
+- [x] Added a Windows Avalonia workspace alongside the WPF application. It uses a slate camera rail, near-black video surfaces, cyan live indicators, and separate NVR and PC colors on the playback timeline. The Events pane can collapse and the wall supports one, four, and nine tiles.
+- [x] Reused the existing configuration, archive, FFmpeg capture, recorder index, shared playback clock, and replay engine. The workspace supports camera search, paging, focus and restore, playback date and seeking, source selection, archived detection boxes, and jumping from existing events. It decodes visible cameras only and shares the Windows single-instance lock with WPF. The `--demo` mode uses simulated cameras and requires no recorder access.
+- [x] Built the Avalonia Release workspace with zero warnings and errors. The Avalonia demo checks passed and the native playback screen was rendered for visual review. All 192 workspace core checks passed. The running WPF app locked the standard executable, so the new workspace was built to `src/KeqCctv.Avalonia/bin/Workspace`.
+- [x] Built both Release projects from the isolated staged snapshot with zero warnings and errors. The 11 Avalonia demo checks and 108 WPF smoke checks in that snapshot passed.
+- [ ] Verify real live streams and NVR playback through the Avalonia workspace after closing the active WPF session. Port recorder setup, PC recording, live AI, and Training Studio before replacing the WPF entry point.
