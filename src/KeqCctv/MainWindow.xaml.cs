@@ -875,6 +875,8 @@ public partial class MainWindow : Window
         public string Details =>
             $"{Alarm.Topic}\nSource: {(string.IsNullOrEmpty(Alarm.SourceToken) ? "Unavailable" : Alarm.SourceToken)}" +
             (Alarm.ReceivedAt is { } seen ? $"\nReceived: {seen.ToLocalTime():dd MMM HH:mm:ss.fff}" : "");
+
+        public override string ToString() => $"{Kind}, {Camera}, {Time}";
     }
 
     private sealed class Tile

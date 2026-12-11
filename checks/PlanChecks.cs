@@ -21,6 +21,17 @@ internal static class PlanChecks
 
         var camera = Guid.NewGuid();
         var other = Guid.NewGuid();
+        var legacyPerson = new Alarm(camera, new DateTimeOffset(2026, 12, 11, 4, 16, 31, TimeSpan.Zero), "Person", "Video");
+        var corroboratedPerson = legacyPerson with { Sources = AlarmSource.Camera | AlarmSource.Ai };
+        const string personLabel = "Person at 2026-12-11T04:16:31.0000000+00:00";
+        check(legacyPerson.ToString() == personLabel && corroboratedPerson.ToString() == personLabel,
+            "legacy and corroborated events have a finite alarm label");
+        using (var serialized = JsonDocument.Parse(JsonSerializer.Serialize(corroboratedPerson)))
+            check(corroboratedPerson.Identity == legacyPerson &&
+                  corroboratedPerson.ReportedSources == (AlarmSource.Camera | AlarmSource.Ai) &&
+                  !serialized.RootElement.TryGetProperty(nameof(Alarm.Identity), out _),
+                "formatting preserves event identity, source attribution and serialization");
+
         var history = new EventHistory();
         var alarm = new Alarm(camera, now.AddSeconds(-4), "Motion", "Video", now, "source-1", "notice-5");
         check(history.Accept(alarm, now), "first device event is accepted");

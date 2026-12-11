@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -121,7 +122,8 @@ public partial class MainWindow
             Check(!tile.ShowingVideo && tile.Snapshot() is null, "a cleared camera tile cannot capture a stale frame");
         }
 
-        alarms = [new Alarm(sample[0].Id, at, "Person", "Sample"), new Alarm(sample[1].Id, at.AddMinutes(-9), "Motion", "Sample"),
+        alarms = [new Alarm(sample[0].Id, at, "Person", "Sample"),
+            new Alarm(sample[1].Id, at.AddMinutes(-9), "Motion", "Sample", Sources: AlarmSource.Camera | AlarmSource.Ai),
             new Alarm(sample[2].Id, at.AddMinutes(-22), "Motion", "Sample")];
         var eventPlayer = new EventClipPlayer(this, alarms[0], sample[0].Name, "ffmpeg.exe", archive);
         var eventControls = Descendants(eventPlayer).ToArray();
@@ -132,6 +134,14 @@ public partial class MainWindow
         eventPlayer.Close();
         TestCrossingPlayback();
         RefreshEvents();
+        Click(PlaybackButton);
+        CheckEventAutomationNames();
+        Click(LiveButton);
+        Click(PlaybackButton);
+        PlaybackSource.SelectedIndex = 1;
+        CheckEventAutomationNames();
+        PlaybackSource.SelectedIndex = 0;
+        Click(LiveButton);
         Click(MotionEvents);
         Check(EventList.Items.Count == 2, "motion filter shows motion events");
         Click(PersonEvents);
@@ -200,6 +210,20 @@ public partial class MainWindow
             "compact window preserves the wall and timeline");
         Click(LiveButton);
         Check(TimelinePanel.Visibility == Visibility.Collapsed, "live mode hides playback controls");
+    }
+
+    private void CheckEventAutomationNames()
+    {
+        Check(TimelinePanel.Visibility == Visibility.Visible && EventList.Items.Count == 3,
+            "Playback opens with legacy and corroborated events in the Events pane");
+        foreach (EventRow row in EventList.Items)
+        {
+            EventList.ScrollIntoView(row);
+            EventList.UpdateLayout();
+            var container = EventList.ItemContainerGenerator.ContainerFromItem(row) as ListBoxItem;
+            Check(container is not null && new FrameworkElementAutomationPeer(container).GetName() ==
+                  $"{row.Kind}, {row.Camera}, {row.Time}", "event item exposes a readable WPF automation name");
+        }
     }
 
     private void TestCrossingPlayback()
