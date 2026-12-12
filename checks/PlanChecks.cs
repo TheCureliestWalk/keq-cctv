@@ -195,12 +195,15 @@ internal static class PlanChecks
                 MainStream = "rtsp://camera.example/high", SubStream = "rtsp://camera.example/low" };
             var database = Path.Combine(temp, "config.db");
             var selected = defaults with { Cameras = [privateCamera], AiDetector = DetectionModelKind.RfDetr,
-                AiModel = selectedModel, RfDetrModel = nano };
+                AiModel = selectedModel, RfDetrModel = nano, PersonTracking = true, TrailMethod = TrackingMethod.DeepSort };
             ConfigStore.Save(database, selected);
             var loaded = ConfigStore.Load(database);
             check(loaded.Cameras.Single() == privateCamera && loaded.AiDetector == DetectionModelKind.RfDetr &&
                 loaded.ResolveAiModel(temp) == nano && loaded.ResolveAiModel(temp, DetectionModelKind.Yolo26n) == selectedModel,
                 "SQLite reload restores model choice, both local paths, camera credentials, crop and tripwire");
+            check(loaded.PersonTracking && loaded.TrailMethod == TrackingMethod.DeepSort &&
+                !defaults.PersonTracking && defaults.TrailMethod == TrackingMethod.ByteTrack,
+                "SQLite persists the person trail toggle and tracking method with compatible defaults");
             check(File.ReadAllBytes(database).AsSpan().IndexOf("fixture-recorder-secret"u8) < 0,
                 "SQLite stores recorder credentials with Windows DPAPI");
             check(DeviceAddress.DetectionStream(privateCamera) == privateCamera.MainStream &&

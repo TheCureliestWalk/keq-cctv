@@ -293,15 +293,15 @@ public partial class MainWindow : Window
         EventStatus.Text = eventStatus;
         UpdateDetectionSummary();
 
+        var now = Stopwatch.GetTimestamp();
         foreach (var (id, capture) in captures)
         {
             var camera = settings.Cameras.First(c => c.Id == id);
-            var delay = (long)(Stopwatch.Frequency * (0.6 + camera.DelayMs / 1000d));
-            var cutoff = Stopwatch.GetTimestamp() - delay;
+            var cutoff = Capture.DisplayCutoff(now, camera.DelayMs);
             using var current = capture.Frames.Take(cutoff);
             if (playback || !tiles.TryGetValue(id, out var tile)) continue;
             tile.SetLiveFrame(capture.Status, current, cutoff);
-            RenderDetection(id, tile, current);
+            RenderDetection(id, tile, cutoff, current is not null);
         }
         if (!playback)
         {
@@ -604,7 +604,14 @@ public partial class MainWindow : Window
             if (!testSession) next.Save();
             var archiveChanged = !next.Archive.Equals(settings.Archive, StringComparison.OrdinalIgnoreCase);
             var quotaChanged = next.Storage != settings.Storage;
+            var detectionChanged = preparedModel is not null || next.AiEnabled != settings.AiEnabled ||
+                !ReferenceEquals(next.Cameras, settings.Cameras) ||
+                next.AiEnabled && detectionError is not null ||
+                next.AiDetector != settings.AiDetector || next.AiFramesPerSecond != settings.AiFramesPerSecond ||
+                next.AiConfidence != settings.AiConfidence ||
+                !string.Equals(next.ResolveAiModel(), settings.ResolveAiModel(), StringComparison.OrdinalIgnoreCase);
             settings = next;
+            ConfigurePersonTracking();
             configNote = null;
             if (archiveChanged || quotaChanged)
                 archive = new Archive(settings.Archive, settings.Storage);
@@ -616,8 +623,8 @@ public partial class MainWindow : Window
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { alarms = []; }
             }
             if (archiveChanged) eventHistory.Load(alarms, DateTimeOffset.UtcNow);
-            if (detectionOnly) StartDetection(preparedModel);
-            else RestartInputs(preparedModel);
+            if (!detectionOnly) RestartInputs(preparedModel);
+            else if (detectionChanged) StartDetection(preparedModel);
             preparedModel = null;
             RefreshEvents();
             lastRefresh = 0;
@@ -690,11 +697,12 @@ public partial class MainWindow : Window
         var dialog = new SettingsForm(this, settings, requireAiModel: enableAi);
         if (dialog.ShowDialog() != true) return;
         var detectionOnly = dialog.Ffmpeg == settings.Ffmpeg && dialog.Archive == settings.Archive &&
-            dialog.Quota == settings.Quota && dialog.RecorderOffset == settings.RecorderOffsetMinutes;
+            dialog.Quota == settings.Storage && dialog.RecorderOffset == settings.RecorderOffsetMinutes;
         if (Save(settings with { Ffmpeg = dialog.Ffmpeg, Archive = dialog.Archive,
                 Quota = dialog.Quota, RecorderOffsetMinutes = dialog.RecorderOffset, AiModel = dialog.AiModel,
                 AiFramesPerSecond = dialog.AiFramesPerSecond, AiConfidence = dialog.AiConfidence,
-                AiEnabled = enableAi || settings.AiEnabled, AiDetector = dialog.AiDetector, RfDetrModel = dialog.RfDetrModel },
+                AiEnabled = enableAi || settings.AiEnabled, AiDetector = dialog.AiDetector, RfDetrModel = dialog.RfDetrModel,
+                TrailMethod = dialog.TrailMethod },
                 dialog.PreparedModel, detectionOnly) && !detectionOnly) RebuildWall();
     }
     private void Layout_Click(object sender, RoutedEventArgs e)
@@ -901,6 +909,11 @@ public partial class MainWindow : Window
         private TileImagePreset imagePreset;
         private long? lastLiveFrame;
         private VideoFrameArea? videoArea;
+        private IReadOnlyList<PersonTrail>? trailSource;
+        private IReadOnlyList<PersonTrail> projectedTrails = [];
+        private VideoFrameArea? trailArea;
+        public VideoFrameArea? VideoArea => videoArea;
+        public long FrameTimestamp { get; private set; }
 
         public Tile(string? name, string initialStatus)
         {
@@ -1004,6 +1017,26 @@ public partial class MainWindow : Window
 
         public void SetDetections(IReadOnlyList<DetectionBox> boxes) => video.SetDetections(boxes);
 
+        public void SetPersonTrails(IReadOnlyList<PersonTrail> paths, long timestamp)
+        {
+            if (!ReferenceEquals(paths, trailSource) || videoArea != trailArea)
+            {
+                trailSource = paths;
+                trailArea = videoArea;
+                projectedTrails = paths.Count > 0 && videoArea is { } area
+                    ? paths.Select(path => path with
+                    {
+                        Points = path.Points.Select(point => point with
+                        {
+                            X = (area.X + point.X * area.Width) / MediaEngine.Width,
+                            Y = (area.Y + point.Y * area.Height) / MediaEngine.Height
+                        }).ToArray()
+                    }).ToArray()
+                    : [];
+            }
+            video.SetTrails(projectedTrails, timestamp);
+        }
+
         public void SetAiStatus(string? text)
         {
             aiStatus.Text = text ?? "";
@@ -1056,6 +1089,7 @@ public partial class MainWindow : Window
         public void Show(Frame frame)
         {
             if (frame.RecordedDetections is { } recorded) video.SetDetections(recorded);
+            FrameTimestamp = frame.Timestamp;
             videoArea = frame.VideoArea;
             bitmap ??= new WriteableBitmap(MediaEngine.Width, MediaEngine.Height, 96, 96, PixelFormats.Bgr24, null);
             bitmap.WritePixels(new Int32Rect(0, 0, MediaEngine.Width, MediaEngine.Height), frame.Pixels, MediaEngine.Stride, 0);

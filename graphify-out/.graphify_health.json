@@ -1,0 +1,233 @@
+{
+  "node_count": 1165,
+  "unverified_node_count": 0,
+  "raw_edge_count": 3981,
+  "non_object_edges": 0,
+  "missing_endpoint_edges": 0,
+  "dangling_endpoint_edges": 193,
+  "external_reference_edges": 0,
+  "self_loop_edges": 2,
+  "valid_candidate_edges": 3788,
+  "exact_duplicate_edges": 0,
+  "directed_unique_endpoint_pairs": 3620,
+  "directed_same_endpoint_collapsed_edges": 168,
+  "undirected_unique_endpoint_pairs": 3600,
+  "undirected_same_endpoint_collapsed_edges": 188,
+  "same_endpoint_group_count": 127,
+  "relation_variant_groups": 40,
+  "source_file_variant_groups": 6,
+  "source_location_variant_groups": 77,
+  "context_variant_groups": 19,
+  "post_build_graph_type": "Graph",
+  "post_build_node_count": 1198,
+  "post_build_edge_count": 3793,
+  "post_build_error": "",
+  "producer_suppression": {
+    "path": "C:\\Users\\ihoso\\AppData\\Roaming\\uv\\tools\\graphifyy\\Lib\\site-packages\\graphify\\extract.py",
+    "total_sites": 13,
+    "sites": [
+      {
+        "line": 2094,
+        "name": "seen_ids",
+        "tuple_arity": 0,
+        "sample": "seen_ids = {n[\"id\"] for n in nodes}"
+      },
+      {
+        "line": 2792,
+        "name": "seen_ids",
+        "tuple_arity": 0,
+        "sample": "seen_ids = {n[\"id\"] for n in nodes}"
+      },
+      {
+        "line": 2794,
+        "name": "seen_doc_refs",
+        "tuple_arity": 0,
+        "sample": "seen_doc_refs: set[str] = set()"
+      },
+      {
+        "line": 3425,
+        "name": "seen_ids",
+        "tuple_arity": 0,
+        "sample": "seen_ids: set[str] = {n[\"id\"] for n in nodes}"
+      },
+      {
+        "line": 3572,
+        "name": "seen_ids",
+        "tuple_arity": 0,
+        "sample": "seen_ids = {n.get(\"id\") for n in nodes}"
+      },
+      {
+        "line": 6074,
+        "name": "seen_keys",
+        "tuple_arity": 0,
+        "sample": "seen_keys: set[tuple] = set()"
+      },
+      {
+        "line": 6260,
+        "name": "seen_keys",
+        "tuple_arity": 0,
+        "sample": "seen_keys: set[tuple] = set()"
+      },
+      {
+        "line": 6368,
+        "name": "seen_bases",
+        "tuple_arity": 3,
+        "sample": "seen_bases: set[tuple[str, str, str]] = set()"
+      },
+      {
+        "line": 11477,
+        "name": "seen_ids",
+        "tuple_arity": 0,
+        "sample": "seen_ids: set[str] = set()"
+      },
+      {
+        "line": 11585,
+        "name": "seen_ids",
+        "tuple_arity": 0,
+        "sample": "seen_ids: set[str] = set()"
+      },
+      {
+        "line": 11664,
+        "name": "seen_ids",
+        "tuple_arity": 0,
+        "sample": "seen_ids: set[str] = set()"
+      },
+      {
+        "line": 12189,
+        "name": "seen_ids",
+        "tuple_arity": 0,
+        "sample": "seen_ids: set[str] = set()"
+      },
+      {
+        "line": 12190,
+        "name": "seen_edges",
+        "tuple_arity": 4,
+        "sample": "seen_edges: set[tuple[str, str, str, str | None]] = set()"
+      }
+    ],
+    "error": ""
+  },
+  "examples": [
+    {
+      "source": "src_keqcctv_mainwindow_detection_keqcctv_mainwindow",
+      "target": "guid",
+      "edge_count": 11,
+      "relations": [
+        "references"
+      ],
+      "source_files": [
+        "src/KeqCctv/MainWindow.Detection.cs",
+        "src/KeqCctv/MainWindow.EventClips.cs",
+        "src/KeqCctv/MainWindow.Recorder.cs",
+        "src/KeqCctv/MainWindow.xaml.cs"
+      ],
+      "source_locations": [
+        "L10",
+        "L11",
+        "L12",
+        "L23",
+        "L24",
+        "L25",
+        "L26",
+        "L27",
+        "L34"
+      ],
+      "contexts": [
+        "generic_arg"
+      ]
+    },
+    {
+      "source": "src_keqcctv_onvif_keqcctv_onvif",
+      "target": "xnamespace",
+      "edge_count": 9,
+      "relations": [
+        "references"
+      ],
+      "source_files": [
+        "src/KeqCctv/Onvif.cs"
+      ],
+      "source_locations": [
+        "L21",
+        "L22",
+        "L23",
+        "L25",
+        "L27",
+        "L28",
+        "L29",
+        "L30",
+        "L31"
+      ],
+      "contexts": [
+        "field"
+      ]
+    },
+    {
+      "source": "src_keqcctv_mainwindow_detection_keqcctv_mainwindow",
+      "target": "dictionary",
+      "edge_count": 7,
+      "relations": [
+        "references"
+      ],
+      "source_files": [
+        "src/KeqCctv/MainWindow.Detection.cs",
+        "src/KeqCctv/MainWindow.EventClips.cs",
+        "src/KeqCctv/MainWindow.Recorder.cs",
+        "src/KeqCctv/MainWindow.xaml.cs"
+      ],
+      "source_locations": [
+        "L10",
+        "L11",
+        "L23",
+        "L24",
+        "L25"
+      ],
+      "contexts": [
+        "field"
+      ]
+    },
+    {
+      "source": "src_keqcctv_mainwindow_detection_keqcctv_mainwindow",
+      "target": "datetimeoffset",
+      "edge_count": 5,
+      "relations": [
+        "references"
+      ],
+      "source_files": [
+        "src/KeqCctv/MainWindow.Recorder.cs",
+        "src/KeqCctv/MainWindow.xaml.cs"
+      ],
+      "source_locations": [
+        "L14",
+        "L31",
+        "L32",
+        "L82",
+        "L83"
+      ],
+      "contexts": [
+        "field"
+      ]
+    },
+    {
+      "source": "src_keqcctv_mainwindow_detection_keqcctv_mainwindow",
+      "target": "cancellationtokensource",
+      "edge_count": 4,
+      "relations": [
+        "references"
+      ],
+      "source_files": [
+        "src/KeqCctv/MainWindow.Detection.cs",
+        "src/KeqCctv/MainWindow.Recorder.cs",
+        "src/KeqCctv/MainWindow.xaml.cs"
+      ],
+      "source_locations": [
+        "L12",
+        "L13",
+        "L33",
+        "L35"
+      ],
+      "contexts": [
+        "field"
+      ]
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -8,6 +9,7 @@ namespace KeqCctv;
 internal sealed class RfDetrModel : IObjectDetectionModel
 {
     private const int ImageSize = 384;
+    private const int InputLength = 3 * ImageSize * ImageSize;
     private const int CocoSlots = 91;
     private const int MaximumDetections = 300;
     private const string ModelName = "RF-DETR Nano";
@@ -22,7 +24,6 @@ internal sealed class RfDetrModel : IObjectDetectionModel
     private static readonly string[] InputNames = ["input"];
     private static readonly string[] OutputNames = ["dets", "labels"];
     private readonly InferenceSession session;
-    private readonly float[] input = new float[3 * ImageSize * ImageSize];
 
     public RfDetrModel(string modelPath)
     {
@@ -42,7 +43,7 @@ internal sealed class RfDetrModel : IObjectDetectionModel
 
             if (session.ModelMetadata.CustomMetadataMap.TryGetValue("rfdetr_inference", out var metadata))
                 ValidateMetadata(metadata);
-            _ = Run(default, CancellationToken.None, 0.25, validateOnly: true);
+            _ = Run(default, default, CancellationToken.None, 0.25, validateOnly: true);
         }
         catch (Exception error)
         {
@@ -94,26 +95,33 @@ internal sealed class RfDetrModel : IObjectDetectionModel
         new("The RF-DETR model metadata must identify an RF-DETR Nano object detector with official sparse COCO classes.", error);
 
     public IReadOnlyList<DetectionBox> Detect(ReadOnlySpan<byte> bgr, VideoFrameArea source, CancellationToken token,
-        double confidence = 0.25)
+        double confidence = 0.25) => Run(bgr, source, token, confidence);
+
+    private IReadOnlyList<DetectionBox> Run(ReadOnlySpan<byte> bgr, VideoFrameArea source, CancellationToken token,
+        double confidence, bool validateOnly = false)
     {
         token.ThrowIfCancellationRequested();
-        Prepare(bgr, source, ImageSize, ImageSize, input);
-        return Run(source, token, confidence);
-    }
+        var buffer = ArrayPool<float>.Shared.Rent(InputLength);
+        try
+        {
+            var input = buffer.AsMemory(0, InputLength);
+            if (validateOnly)
+                input.Span.Clear();
+            else
+                Prepare(bgr, source, ImageSize, ImageSize, input.Span);
 
-    private IReadOnlyList<DetectionBox> Run(VideoFrameArea source, CancellationToken token, double confidence,
-        bool validateOnly = false)
-    {
-        using var options = new RunOptions();
-        using var cancellation = token.Register(() => options.Terminate = true);
-        using var tensor = OrtValue.CreateTensorValueFromMemory(input, InputShape);
-        using var outputs = session.Run(options, InputNames, [tensor], OutputNames);
-        var boxes = outputs[0];
-        var logits = outputs[1];
-        if (!IsOutputShape(boxes.GetTensorTypeAndShape().Shape, logits.GetTensorTypeAndShape().Shape))
-            throw IncompatibleOutput();
-        return validateOnly ? Array.Empty<DetectionBox>() :
-            ReadBoxes(boxes.GetTensorDataAsSpan<float>(), logits.GetTensorDataAsSpan<float>(), source, confidence);
+            using var options = new RunOptions();
+            using var cancellation = token.Register(() => options.Terminate = true);
+            using var tensor = OrtValue.CreateTensorValueFromMemory(OrtMemoryInfo.DefaultInstance, input, InputShape);
+            using var outputs = session.Run(options, InputNames, [tensor], OutputNames);
+            var boxes = outputs[0];
+            var logits = outputs[1];
+            if (!IsOutputShape(boxes.GetTensorTypeAndShape().Shape, logits.GetTensorTypeAndShape().Shape))
+                throw IncompatibleOutput();
+            return validateOnly ? Array.Empty<DetectionBox>() :
+                ReadBoxes(boxes.GetTensorDataAsSpan<float>(), logits.GetTensorDataAsSpan<float>(), source, confidence);
+        }
+        finally { ArrayPool<float>.Shared.Return(buffer); }
     }
 
     internal static void Prepare(ReadOnlySpan<byte> bgr, VideoFrameArea source, int width, int height, Span<float> rgb)

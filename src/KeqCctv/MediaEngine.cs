@@ -82,11 +82,15 @@ internal sealed class PlaybackClock(TimeProvider? time = null)
 
 internal sealed class Capture
 {
+    private const int DisplayHoldMs = 125;
     private readonly CancellationTokenSource stop = new();
     public FrameBuffer Frames { get; } = new();
     public string Status { get; private set; } = "Connecting";
 
     private readonly Task worker;
+
+    public static long DisplayCutoff(long now, int cameraDelayMs) =>
+        now - Stopwatch.Frequency * (DisplayHoldMs + (long)cameraDelayMs) / 1000;
 
     public Capture(Camera camera, string ffmpeg, Archive archive, DeviceAccess? access = null)
     {
@@ -115,7 +119,7 @@ internal sealed class Capture
                         "-segment_list_type", "csv", "track-%09d.mkv"]);
                 var first = true;
                 VideoFrameArea? area = null;
-                await MediaEngine.DecodeRemote(ffmpeg, url, start, session, (pixels, _, _) =>
+                await MediaEngine.DecodeLive(ffmpeg, url, start, session, pixels =>
                 {
                     if (first)
                     {
@@ -181,7 +185,7 @@ internal sealed class PresentationClock(DateTimeOffset anchor)
 
     public DateTimeOffset Due(long frame, TimeSpan? pts)
     {
-        var synthetic = TimeSpan.FromSeconds((double)frame / MediaEngine.Fps);
+        var synthetic = TimeSpan.FromSeconds((double)frame / MediaEngine.PlaybackFps);
         if (pts is { } timestamp) origin ??= timestamp - synthetic;
         var relative = pts is { } actual && origin is { } first ? actual - first : synthetic;
         if (relative < last) relative = last;
@@ -288,8 +292,9 @@ internal static class MediaEngine
 {
     public const int Width = 640;
     public const int Height = 360;
-    public const int Fps = 8;
+    public const int PlaybackFps = 8;
     public const int Stride = Width * 3;
+    private const int LiveFps = 15;
     private const int FrameBytes = Stride * Height;
 
     public static string? Locate(string preferred)
@@ -330,10 +335,16 @@ internal static class MediaEngine
         Func<byte[], long, ValueTask<bool>> receive, CancellationToken token) =>
         DecodeCore(ffmpeg, input, directory, (bytes, frame, _) => receive(bytes, frame), false, token);
 
+    public static Task DecodeLive(string ffmpeg, string url, IEnumerable<string> input, string? directory,
+        Func<byte[], ValueTask<bool>> receive, CancellationToken token, DeviceAccess? access,
+        Action<VideoFrameArea?> videoArea) =>
+        DecodeRemote(ffmpeg, url, input, directory, (pixels, _, _) => receive(pixels), token,
+            access: access, videoArea: videoArea, outputFps: LiveFps);
+
     public static async Task DecodeRemote(string ffmpeg, string url, IEnumerable<string> input, string? directory,
         Func<byte[], long, TimeSpan?, ValueTask<bool>> receive, CancellationToken token, bool timed = false,
         AccessTestRun? test = null, DeviceAccess? access = null, Action<VideoFrameArea?>? videoArea = null,
-        int? sampleFps = null, DetectionRegion? crop = null)
+        int? sampleFps = null, DetectionRegion? crop = null, int outputFps = PlaybackFps)
     {
         using var lease = await (access ?? DeviceAccess.Shared).Open(AccessKey.Rtsp(new Uri(url)), AccessProtocol.Rtsp,
             token, test).ConfigureAwait(false);
@@ -354,7 +365,8 @@ internal static class MediaEngine
             {
                 await (timed
                     ? DecodeTimed(ffmpeg, input, Receive, lease.Token, lease, crop)
-                    : DecodeCore(ffmpeg, input, directory, Receive, false, lease.Token, lease, videoArea, sampleFps, crop))
+                    : DecodeCore(ffmpeg, input, directory, Receive, false, lease.Token, lease, videoArea, sampleFps,
+                        crop, outputFps))
                     .ConfigureAwait(false);
             }
             catch (MediaException e) when (e.TimingUnavailable && first && videoArea is not null && sampleFps is null)
@@ -389,17 +401,18 @@ internal static class MediaEngine
     private static async Task DecodeCore(string ffmpeg, IEnumerable<string> input, string? directory,
         Func<byte[], long, TimeSpan?, ValueTask<bool>> receive, bool timed, CancellationToken token,
         DeviceAccess.Lease? lease = null, Action<VideoFrameArea?>? videoArea = null, int? sampleFps = null,
-        DetectionRegion? crop = null)
+        DetectionRegion? crop = null, int outputFps = PlaybackFps)
     {
         var measure = timed || videoArea is not null;
-        var rateFilter = sampleFps is int rate ? SamplingFilter(rate) : $"fps={Fps}";
+        var sampledRate = sampleFps ?? (outputFps == LiveFps ? outputFps : (int?)null);
+        var rateFilter = sampledRate is int rate ? SamplingFilter(rate) : $"fps={outputFps}";
         var cropFilter = crop is null ? "" : $",{CropFilter(crop)}";
         const string ShowFrame = ",showinfo=checksum=0";
         string[] render = ["-map", "0:v:0", "-vf",
             $"{rateFilter}{cropFilter},scale={Width}:{Height}:force_original_aspect_ratio=decrease:force_divisible_by=2" +
             (videoArea is not null ? ShowFrame : "") + $",pad={Width}:{Height}:(ow-iw)/2:(oh-ih)/2,setsar=1" +
             (timed && videoArea is null ? ShowFrame : ""),
-            "-an", .. (timed || sampleFps.HasValue ? new[] { "-fps_mode", "passthrough" } : Array.Empty<string>()),
+            "-an", .. (timed || sampledRate.HasValue ? new[] { "-fps_mode", "passthrough" } : Array.Empty<string>()),
             "-c:v", "rawvideo", "-threads:v", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1"];
         token.ThrowIfCancellationRequested();
         Process Launch(CancellationToken _) =>

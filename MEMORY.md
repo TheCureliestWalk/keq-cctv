@@ -6,7 +6,7 @@ Last updated December 10, 2026. This handoff covers the Codex chat **Shape a bui
 
 - **Project** — Keq CCTV is a Windows desktop app built with WPF on .NET 10. It shows a multi-camera wall, uses FFmpeg for video, uses ONVIF for device discovery and events, and runs AI locally through ONNX Runtime.
 - **Source of truth** — Read [AGENTS.md](AGENTS.md) for repository rules and [PLAN.md](PLAN.md) for approved behavior, Mermaid procedures, verification, and open work. See [README.md](README.md) for workflows and the [earlier LAN acceptance plan](docs/plans/Keq-CCTV-Improvement-Plan.md) for recorder work.
-- **Latest result** — The wall controls, AI detection, image processing, event playback, model selection, Main-stream crop, and directional tripwire are implemented. Release build passed with zero warnings and errors, 136 core checks, and 93 WPF smoke checks. Physical doorway calibration remains open.
+- **Latest result** — Person Tracking now adds walking trails to the live camera wall alongside existing AI detection and tripwire events. Release build passed with zero warnings and errors, 167 core checks, and 111 WPF smoke checks. Physical doorway calibration and sustained tracking performance remain open.
 - **Worktree** — The local checkout has existing edits and untracked source files. Inspect `git status --short` and preserve those changes before resuming work.
 
 ## Standing user instructions
@@ -30,6 +30,8 @@ Last updated December 10, 2026. This handoff covers the Codex chat **Shape a bui
 | Model selection | **Settings > Detection Model** offers YOLO26n and RF-DETR. YOLO26n remains the default for existing settings. Both local ONNX paths persist independently. The replacement is validated and loaded before the detector switches. |
 | Main-stream detection area | Right-click a live tile and open **Detection Area and Tripwire**. The per-camera region crops the Main stream before scaling. Without a crop, detection normally uses Sub. A main-only camera can use Main for a configured tripwire. Keep Main and Sub profiles at the same field of view for box alignment. |
 | Tripwire | Draw a line across the threshold. The arrow points toward **Entered** and can be reversed. Tracking uses ByteTrack-style association, the bottom center of each box, and a deadband. A person or car must cross the bounded line. The same track can cross back and create a new event. |
+| Person Tracking | The toggle sits beside **AI Detection**, starts off, and remembers the user's choice. With both toggles on, each tracked person gets a fading line of the last five seconds of observed foot positions and a small arrow for recent movement. Trails stay on live tiles, follow crop and zoom, and break after tracking gaps. |
+| Tracking Method | **Settings > Tracking Method** offers **SORT**, **Deep SORT**, and **ByteTrack**. The user approved ByteTrack as the default and as the method intended by “bytesort.” Method changes clear existing trails. Tripwire events remain independent of the trail setting and tracker selection. |
 | Event clips | Motion, Person, and crossing events share the rolling Main-stream recording path. Each event gets 10 seconds before and 10 seconds after. Overlapping events on one camera share footage. Double-click to play with pause, seeking, and 1×, 0.5×, or 0.25× speed. Partial clips can have startup or network gaps. |
 
 The standard YOLO26n export can label **80 COCO object classes**. An earlier audit found that a non-person class could create a Person alert. The current implementation checks the class for Person alerts and uses person and car classes for directional crossing events.
@@ -46,12 +48,15 @@ The standard YOLO26n export can label **80 COCO object classes**. An earlier aud
 - An early regression test overwrote the normal `settings.dpapi`. The user re-entered channels 1–4 directly in Keq CCTV. All four inference workers ran at the 3 FPS target and produced new Person events. The original settings file was unrecoverable. Older recordings and events remain on disk under their original camera IDs.
 - The smoke session now skips live settings writes. The latest smoke test confirmed the configuration hash stayed the same. The source can read legacy DPAPI settings or the current SQLite format. SQLite stores camera credentials and stream URLs with Windows DPAPI protection.
 - The verified local models are `%LOCALAPPDATA%\KeqCctv\Models\yolo26n.onnx` and `%LOCALAPPDATA%\KeqCctv\Models\rfdetr-nano.onnx`. Adding RF-DETR Nano did not switch the saved detector.
+- Deep SORT uses `%LOCALAPPDATA%\KeqCctv\Models\deep-sort-reid.onnx`. The installed file was converted from Intel's checksum-verified FP32 IR after the published native ONNX yielded nonfinite embeddings locally. See [the Person Tracking plan](PLAN.md#person-tracking-and-walking-trails) for the working conversion command.
 
 ## Verification and physical work still open
 
-- On December 10, 2026, the standard Release build passed with **0 warnings and 0 errors**. All **136 core checks** and **93 WPF smoke checks** passed. The checks covered both settings switch directions, missing and incompatible models, crop geometry, tripwire edge cases, and playback and seeking of a generated crossing clip. Earlier loopback checks exercised the actual rolling event recording path.
+- The latest standard Release build passed on December 10, 2026, with **0 warnings and 0 errors**, **167 core checks**, and **111 WPF smoke checks**. All six detector and tracker combinations produced an eight-point trail on a translated person fixture. Deep SORT produced a real appearance vector for each frame. Smoke tests verified toggle and method changes, trail rendering and alignment, continued tripwire events, and unchanged live configuration hashes.
+- Earlier detection and crossing checks covered switching between model types, rejecting missing and incompatible files, crop geometry, tripwire edge cases, and playback of a generated crossing clip. Loopback checks exercised the rolling event recording path.
 - On ten selected COCO128 annotations at confidence 0.25 and IoU ≥ 0.5, YOLO26n matched 4/5 people and 4/5 cars, while RF-DETR Nano matched 5/5 people and 4/5 cars. This was a model smoke test using public images. The physical doorway comparison remains pending.
 - When continuing the approved pilot, use one doorway camera. Compare YOLO26n and RF-DETR Nano on annotated day and night footage, with YOLO26s as a comparison benchmark. Check missed people and cars, false alerts, actual FPS, event delay, and wall performance. Verify both switch directions while the feeds run and verify the physical Main-stream recording has ten seconds on each side of a crossing. A door contact sensor is a separate condition if an alert must confirm that the door is physically open.
+- The physical tracking pilot still needs sustained FPS and track continuity measurements with multiple people and nighttime lighting. The short single-person CPU fixture measured 39.1 to 29.4 FPS for YOLO26n and 5.3 to 5.0 FPS for RF-DETR from detector-only to Deep SORT with appearance tracking.
 
 Run verification from the repo root:
 
@@ -534,5 +539,69 @@ I’ll write `MEMORY.md` so Gemini can pick up the project, with your decisions,
 **Codex update**
 
 I’m using the writing-for-agents skill to put the rules Gemini needs first and keep the project history easy to scan.
+
+**Codex**
+
+Saved [MEMORY.md](/C:/Users/ihoso/Projects/keq-cctv/MEMORY.md). It starts with a Gemini-ready handoff covering your rules, approved features, verification results, and remaining work. The conversation transcript follows in chronological order.
+
+### 20. 2026-12-10
+
+**User**
+
+[$grill-me](C:\Users\ihoso\\.agents\skills\grill-me\SKILL.md)  Add idea when detecting the person, have a tracking line where are that person is walking to.
+
+- you must have the toggle switch for Person Tracking
+- in the settings, add the method for tracking: sort, deepsort, bytesort
+
+**Codex update**
+
+I’ll use the grilling skill to shape the Person Tracking toggle, walking trails, and tracker choices in `PLAN.md`.
+
+**Codex**
+
+Added the draft to [PLAN.md](/C:/Users/ihoso/Projects/keq-cctv/PLAN.md:162). Four decisions to confirm:
+
+1. **Tracking method.** Did you mean **ByteTrack** by “bytesort”? I recommend offering **SORT**, **Deep SORT**, and **ByteTrack**, with ByteTrack as the default. [SORT](https://arxiv.org/abs/1602.00763) · [Deep SORT](https://arxiv.org/abs/1703.07402) · [ByteTrack](https://arxiv.org/abs/2110.06864)
+2. **Toggle.** Should **Person Tracking** sit beside **AI Detection**, start off, and remember your choice? I recommend yes. Trails appear when both switches are on.
+3. **Walking trail.** Should each person get a fading line showing their last **5 seconds of movement**, with a small arrow pointing in their current walking direction? I recommend yes, on live video only.
+4. **Doorway events.** Should the existing tripwire keep recording crossing events independently of the trail toggle and tracking method? I recommend yes.
+
+Reply **yes to all** or list the numbers you want to change.
+
+### 21. 2026-12-10
+
+**User**
+
+proceed
+
+**Codex update**
+
+I’ll implement the proposed tracking design, using ByteTrack as the default and keeping walking trails independent of doorway events.
+
+**Codex update**
+
+The toggle and trail rendering are in place. Isolated checks pass for fading, zoom alignment, and stationary people. I’ll verify all three trackers with both detectors and a working Deep SORT appearance model.
+
+**Codex update**
+
+SORT and ByteTrack passed with both detectors. Intel’s published ONNX export produced invalid appearance vectors, so I’m verifying a conversion from Intel’s working FP32 model for Deep SORT.
+
+**Codex**
+
+Implemented **Person Tracking** beside **AI Detection**. Turn on both to see each person’s last five seconds of movement as a fading trail with a direction arrow.
+
+**Settings → Tracking Method** offers **SORT**, **Deep SORT**, and **ByteTrack**. ByteTrack is the default, and the local Deep SORT model is installed. Doorway events continue independently.
+
+Release build passed with **0 warnings and 0 errors**. All **167 core checks** and **111 desktop smoke checks** passed, including all three trackers with both detectors. Sustained performance on physical cameras remains unverified. [PLAN.md](/C:/Users/ihoso/Projects/keq-cctv/PLAN.md:162)
+
+### 22. 2026-12-10
+
+**User**
+
+update the conversation
+
+**Codex update**
+
+I’ll update `MEMORY.md` with the Person Tracking conversation, implementation, and test results.
 
 </details>

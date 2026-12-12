@@ -119,5 +119,8 @@ await PlanChecks.Run(Check);
 await EventRecorderChecks.Run(Check);
 DetectionChecks.Run(Check);
 TripwireChecks.Run(Check);
+PersonTrailChecks.Run(Check);
 await CropInputChecks.Run(Check);
+await LiveLatencyChecks.Run(Check);
+await DetectionSchedulingChecks.Run(Check);
 await AccessChecks.Run(Check);

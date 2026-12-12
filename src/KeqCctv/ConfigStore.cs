@@ -91,7 +91,14 @@ CREATE TABLE IF NOT EXISTS settings (
             DoubleValue(values, "ai_confidence", 0.5),
             Value(values, "ai_detector", "") == nameof(DetectionModelKind.RfDetr)
                 ? DetectionModelKind.RfDetr : DetectionModelKind.Yolo26n,
-            Value(values, "rfdetr_model", ""));
+            Value(values, "rfdetr_model", ""),
+            BoolValue(values, "person_tracking", false),
+            Value(values, "tracking_method", "") switch
+            {
+                nameof(TrackingMethod.Sort) => TrackingMethod.Sort,
+                nameof(TrackingMethod.DeepSort) => TrackingMethod.DeepSort,
+                _ => TrackingMethod.ByteTrack
+            });
     }
 
     public static void Save(string database, Settings settings)
@@ -137,6 +144,8 @@ CREATE TABLE IF NOT EXISTS settings (
             Add(setting: "ai_confidence", value: settings.AiConfidence.ToString("0.0#", CultureInfo.InvariantCulture));
             Add(setting: "ai_detector", value: settings.AiDetector.ToString());
             Add(setting: "rfdetr_model", value: settings.RfDetrModel);
+            Add(setting: "person_tracking", value: settings.PersonTracking ? 1 : 0);
+            Add(setting: "tracking_method", value: settings.TrailMethod.ToString());
             foreach (var camera in settings.Cameras)
             {
                 if (!camera.AiDetection) Add(CameraAiKey(camera), 0);

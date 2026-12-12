@@ -14,6 +14,12 @@ internal static class IntegrationChecks
             return true;
         }
         if (!args.Contains("pipe:1")) return false;
+        if (args.FirstOrDefault(value => value.StartsWith("rtsp://scheduler.fixture/", StringComparison.Ordinal))
+            is { } schedulerUrl)
+        {
+            await DetectionSchedulingChecks.WriteFrames(schedulerUrl);
+            return true;
+        }
         if (args.Any(value => Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Host == "auth-test.fixture"))
         {
             var markers = Environment.GetEnvironmentVariable("KEQ_CCTV_AUTH_FIXTURE_LOG");

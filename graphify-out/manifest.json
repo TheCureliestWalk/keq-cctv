@@ -1,0 +1,350 @@
+{
+  "checks/AccessChecks.cs": {
+    "mtime": 1796627048.110386,
+    "seen": 1796927417.5971928,
+    "ast_hash": "0cd3debeee5f88e403d083ca032ef1ec",
+    "semantic_hash": "0cd3debeee5f88e403d083ca032ef1ec"
+  },
+  "checks/CropInputChecks.cs": {
+    "mtime": 1796906482.17065,
+    "seen": 1796927417.5971992,
+    "ast_hash": "870c276e45aaba023aadf4515d81f7f9",
+    "semantic_hash": "870c276e45aaba023aadf4515d81f7f9"
+  },
+  "checks/DetectionChecks.cs": {
+    "mtime": 1796926326.195476,
+    "seen": 1796927417.5972016,
+    "ast_hash": "61f1ef7a9ee50bd8a2bf7a3f588ba22b",
+    "semantic_hash": "61f1ef7a9ee50bd8a2bf7a3f588ba22b"
+  },
+  "checks/DetectionSchedulingChecks.cs": {
+    "mtime": 1796912901.4651723,
+    "seen": 1796927417.5972033,
+    "ast_hash": "c006bf354d076714b29a0d73050fcaf4",
+    "semantic_hash": "c006bf354d076714b29a0d73050fcaf4"
+  },
+  "checks/EventRecorderChecks.cs": {
+    "mtime": 1796926434.8700655,
+    "seen": 1796927417.5972044,
+    "ast_hash": "f577e8a6c24f3378d357f7c74678926d",
+    "semantic_hash": "f577e8a6c24f3378d357f7c74678926d"
+  },
+  "checks/IntegrationChecks.cs": {
+    "mtime": 1796912843.0556545,
+    "seen": 1796927417.5972052,
+    "ast_hash": "9dafafd17b16aa8739e4cb480088aced",
+    "semantic_hash": "9dafafd17b16aa8739e4cb480088aced"
+  },
+  "checks/KeqCctv.Checks.csproj": {
+    "mtime": 1796926326.195476,
+    "seen": 1796927417.5972066,
+    "ast_hash": "a32f67920347b00a2cfa0c9caa1168c8",
+    "semantic_hash": "a32f67920347b00a2cfa0c9caa1168c8"
+  },
+  "checks/LiveLatencyChecks.cs": {
+    "mtime": 1796913048.9457753,
+    "seen": 1796927417.5972073,
+    "ast_hash": "446651e57e400f6adbcd6528c88459cd",
+    "semantic_hash": "446651e57e400f6adbcd6528c88459cd"
+  },
+  "checks/Measure-KeqCctv.ps1": {
+    "mtime": 1796627048.1118937,
+    "seen": 1796927417.5972083,
+    "ast_hash": "e0992dcc14e5bafc82febbbeaadac8a7",
+    "semantic_hash": "e0992dcc14e5bafc82febbbeaadac8a7"
+  },
+  "checks/PersonTrailChecks.cs": {
+    "mtime": 1796911117.8830764,
+    "seen": 1796927417.597209,
+    "ast_hash": "4269fc9ba9bc65eeccc97557e5ab79e5",
+    "semantic_hash": "4269fc9ba9bc65eeccc97557e5ab79e5"
+  },
+  "checks/PlanChecks.cs": {
+    "mtime": 1796926489.3879268,
+    "seen": 1796927417.5972102,
+    "ast_hash": "fa0f57bf6820b6a44f83abfe4863e52c",
+    "semantic_hash": "fa0f57bf6820b6a44f83abfe4863e52c"
+  },
+  "checks/Program.cs": {
+    "mtime": 1796912843.0531807,
+    "seen": 1796927417.5972111,
+    "ast_hash": "87856e23d5e5a3f628c5f480fe33d6a6",
+    "semantic_hash": "87856e23d5e5a3f628c5f480fe33d6a6"
+  },
+  "checks/TripwireChecks.cs": {
+    "mtime": 1796906365.708461,
+    "seen": 1796927417.597212,
+    "ast_hash": "33730c6c8063e71a275d110e6e691182",
+    "semantic_hash": "33730c6c8063e71a275d110e6e691182"
+  },
+  "src/KeqCctv/AnnotatedExport.cs": {
+    "mtime": 1796926563.1065114,
+    "seen": 1796927417.5972133,
+    "ast_hash": "0b72db0ccc9b9509d90c6239382bd349",
+    "semantic_hash": "0b72db0ccc9b9509d90c6239382bd349"
+  },
+  "src/KeqCctv/App.xaml": {
+    "mtime": 1796627048.1139069,
+    "seen": 1796927417.597214,
+    "ast_hash": "478b45d2ebbb0c2e0461753bf250522d",
+    "semantic_hash": "478b45d2ebbb0c2e0461753bf250522d"
+  },
+  "src/KeqCctv/App.xaml.cs": {
+    "mtime": 1796627048.1139069,
+    "seen": 1796927417.597215,
+    "ast_hash": "82a24541a496aad965d633b5c4599e83",
+    "semantic_hash": "82a24541a496aad965d633b5c4599e83"
+  },
+  "src/KeqCctv/Archive.cs": {
+    "mtime": 1796926320.0745273,
+    "seen": 1796927417.5972157,
+    "ast_hash": "b52aaa55627040c931f367bdac304379",
+    "semantic_hash": "b52aaa55627040c931f367bdac304379"
+  },
+  "src/KeqCctv/CameraSnapshot.cs": {
+    "mtime": 1796629148.62942,
+    "seen": 1796927417.5972168,
+    "ast_hash": "521ab99b0e5d4435b2db8b04f0e267be",
+    "semantic_hash": "521ab99b0e5d4435b2db8b04f0e267be"
+  },
+  "src/KeqCctv/ConfigStore.cs": {
+    "mtime": 1796910906.2321143,
+    "seen": 1796927417.5972178,
+    "ast_hash": "2a0829098f53c27e9c14a09de430042b",
+    "semantic_hash": "2a0829098f53c27e9c14a09de430042b"
+  },
+  "src/KeqCctv/DetectionAreaForm.cs": {
+    "mtime": 1796906626.6736982,
+    "seen": 1796927417.5972185,
+    "ast_hash": "dff4e215bf0c9e7c92f34869c43e8508",
+    "semantic_hash": "dff4e215bf0c9e7c92f34869c43e8508"
+  },
+  "src/KeqCctv/DetectionGeometry.cs": {
+    "mtime": 1796906392.0837364,
+    "seen": 1796927417.5972195,
+    "ast_hash": "db940ec4148c0f6f51b7940a21cf7ee3",
+    "semantic_hash": "db940ec4148c0f6f51b7940a21cf7ee3"
+  },
+  "src/KeqCctv/DetectionModels.cs": {
+    "mtime": 1796926308.118476,
+    "seen": 1796927417.5972204,
+    "ast_hash": "19e70cdd58d540865b463bce490ee683",
+    "semantic_hash": "19e70cdd58d540865b463bce490ee683"
+  },
+  "src/KeqCctv/DetectionTrackIds.cs": {
+    "mtime": 1796926308.120067,
+    "seen": 1796927417.5972219,
+    "ast_hash": "c63d665a058db3af58ffc4888629f885",
+    "semantic_hash": "c63d665a058db3af58ffc4888629f885"
+  },
+  "src/KeqCctv/DeviceAccess.cs": {
+    "mtime": 1796627048.114914,
+    "seen": 1796927417.5972228,
+    "ast_hash": "6d28babc24fca853ab5996547124b29c",
+    "semantic_hash": "6d28babc24fca853ab5996547124b29c"
+  },
+  "src/KeqCctv/Diagnostics.cs": {
+    "mtime": 1796627048.114914,
+    "seen": 1796927417.5972238,
+    "ast_hash": "c309298d23e1b71c8da54421aad7c5c5",
+    "semantic_hash": "c309298d23e1b71c8da54421aad7c5c5"
+  },
+  "src/KeqCctv/DiagnosticsForm.cs": {
+    "mtime": 1796627048.1159182,
+    "seen": 1796927417.5972247,
+    "ast_hash": "b318f39157f1cec8d485549b6b21728f",
+    "semantic_hash": "b318f39157f1cec8d485549b6b21728f"
+  },
+  "src/KeqCctv/Dialogs.cs": {
+    "mtime": 1796910906.2341287,
+    "seen": 1796927417.5972257,
+    "ast_hash": "6e17d55f6eaf09b4bb4f74fe2babcb48",
+    "semantic_hash": "6e17d55f6eaf09b4bb4f74fe2babcb48"
+  },
+  "src/KeqCctv/EventArchive.cs": {
+    "mtime": 1796926320.0915372,
+    "seen": 1796927417.5972264,
+    "ast_hash": "88be8ea866800ce8f281cf4a436ebd0a",
+    "semantic_hash": "88be8ea866800ce8f281cf4a436ebd0a"
+  },
+  "src/KeqCctv/EventHistory.cs": {
+    "mtime": 1796926320.079837,
+    "seen": 1796927417.5972276,
+    "ast_hash": "2c5efaef6c6ac1a3660223e6d9e648be",
+    "semantic_hash": "2c5efaef6c6ac1a3660223e6d9e648be"
+  },
+  "src/KeqCctv/EventRecorder.cs": {
+    "mtime": 1796906454.2861505,
+    "seen": 1796927417.5972283,
+    "ast_hash": "b0da7579e8bc499284c45bf42d16a8ac",
+    "semantic_hash": "b0da7579e8bc499284c45bf42d16a8ac"
+  },
+  "src/KeqCctv/KeqCctv.csproj": {
+    "mtime": 1796906496.406693,
+    "seen": 1796927417.5972292,
+    "ast_hash": "52ed9889c3e98a9b296ccd66842bba27",
+    "semantic_hash": "52ed9889c3e98a9b296ccd66842bba27"
+  },
+  "src/KeqCctv/MainWindow.Detection.cs": {
+    "mtime": 1796926308.120067,
+    "seen": 1796927417.5972304,
+    "ast_hash": "cdec9d6132c6370501a4a54a53d5d381",
+    "semantic_hash": "cdec9d6132c6370501a4a54a53d5d381"
+  },
+  "src/KeqCctv/MainWindow.EventClips.cs": {
+    "mtime": 1796926407.3565743,
+    "seen": 1796927417.5972311,
+    "ast_hash": "0bfbc20ad9a098a3c22d35e93a2362e4",
+    "semantic_hash": "0bfbc20ad9a098a3c22d35e93a2362e4"
+  },
+  "src/KeqCctv/MainWindow.EventThumbnails.cs": {
+    "mtime": 1796926489.3809443,
+    "seen": 1796927417.597232,
+    "ast_hash": "d3956b7009d4b4f789c6422ba56d8d2a",
+    "semantic_hash": "d3956b7009d4b4f789c6422ba56d8d2a"
+  },
+  "src/KeqCctv/MainWindow.Recorder.cs": {
+    "mtime": 1796634137.023666,
+    "seen": 1796927417.5972333,
+    "ast_hash": "a2f8f067a511b9efd974c240851b54c2",
+    "semantic_hash": "a2f8f067a511b9efd974c240851b54c2"
+  },
+  "src/KeqCctv/MainWindow.Smoke.cs": {
+    "mtime": 1796926563.1065114,
+    "seen": 1796927417.5972345,
+    "ast_hash": "05188d52d2b8e571535f087d0e428c14",
+    "semantic_hash": "05188d52d2b8e571535f087d0e428c14"
+  },
+  "src/KeqCctv/MainWindow.TileSmoke.cs": {
+    "mtime": 1796916810.6004355,
+    "seen": 1796927417.5972352,
+    "ast_hash": "398a09853834d50f955e92861f375c07",
+    "semantic_hash": "398a09853834d50f955e92861f375c07"
+  },
+  "src/KeqCctv/MainWindow.TrailSmoke.cs": {
+    "mtime": 1796911038.081748,
+    "seen": 1796927417.5972362,
+    "ast_hash": "ea00ed0d5f4d4ac982279ac9ca903e80",
+    "semantic_hash": "ea00ed0d5f4d4ac982279ac9ca903e80"
+  },
+  "src/KeqCctv/MainWindow.xaml": {
+    "mtime": 1796926361.4422157,
+    "seen": 1796927417.5972373,
+    "ast_hash": "e550be064130f831195e4f0ea481e9ac",
+    "semantic_hash": "e550be064130f831195e4f0ea481e9ac"
+  },
+  "src/KeqCctv/MainWindow.xaml.cs": {
+    "mtime": 1796926489.3753421,
+    "seen": 1796927417.597238,
+    "ast_hash": "cc5bb39e9a5e9c7060317fe3183fbbf1",
+    "semantic_hash": "cc5bb39e9a5e9c7060317fe3183fbbf1"
+  },
+  "src/KeqCctv/MediaEngine.cs": {
+    "mtime": 1796926295.945671,
+    "seen": 1796927417.597239,
+    "ast_hash": "28327747bf764685e92b90c0912fb832",
+    "semantic_hash": "28327747bf764685e92b90c0912fb832"
+  },
+  "src/KeqCctv/Onvif.cs": {
+    "mtime": 1796627048.1194222,
+    "seen": 1796927417.5972397,
+    "ast_hash": "47e649581e0842eb7537e6330093437a",
+    "semantic_hash": "47e649581e0842eb7537e6330093437a"
+  },
+  "src/KeqCctv/PersonAppearance.cs": {
+    "mtime": 1796911759.0296955,
+    "seen": 1796927417.597241,
+    "ast_hash": "92c72da091ea30fd4922e611220803d2",
+    "semantic_hash": "92c72da091ea30fd4922e611220803d2"
+  },
+  "src/KeqCctv/PersonDetection.cs": {
+    "mtime": 1796912901.466171,
+    "seen": 1796927417.597242,
+    "ast_hash": "2d6ffcafd17adb48c028abae5dbebb97",
+    "semantic_hash": "2d6ffcafd17adb48c028abae5dbebb97"
+  },
+  "src/KeqCctv/PersonTrailTracker.cs": {
+    "mtime": 1796911117.8815396,
+    "seen": 1796927417.5972428,
+    "ast_hash": "6bf97b6d00ec0d9bb8579df6dfea729c",
+    "semantic_hash": "6bf97b6d00ec0d9bb8579df6dfea729c"
+  },
+  "src/KeqCctv/RecordedDetections.cs": {
+    "mtime": 1796926434.8695483,
+    "seen": 1796927417.5972438,
+    "ast_hash": "bf3ab941f89f8338892007afe2b75484",
+    "semantic_hash": "bf3ab941f89f8338892007afe2b75484"
+  },
+  "src/KeqCctv/RfDetrModel.cs": {
+    "mtime": 1796912725.1335976,
+    "seen": 1796927417.597245,
+    "ast_hash": "c47cdb863ba8125101191c3ce2257d4d",
+    "semantic_hash": "c47cdb863ba8125101191c3ce2257d4d"
+  },
+  "src/KeqCctv/Settings.cs": {
+    "mtime": 1796910906.231611,
+    "seen": 1796927417.5972457,
+    "ast_hash": "2d51b608f8d6c66ef51b5a4c67ea3337",
+    "semantic_hash": "2d51b608f8d6c66ef51b5a4c67ea3337"
+  },
+  "src/KeqCctv/Storage.cs": {
+    "mtime": 1796926407.3555734,
+    "seen": 1796927417.597247,
+    "ast_hash": "f9b4c16ca9560ce14d51110b7422e0d7",
+    "semantic_hash": "f9b4c16ca9560ce14d51110b7422e0d7"
+  },
+  "src/KeqCctv/Theme.xaml": {
+    "mtime": 1796631523.2061696,
+    "seen": 1796927417.5972478,
+    "ast_hash": "b30e55b17bf7f1ff1886c6f253f83007",
+    "semantic_hash": "b30e55b17bf7f1ff1886c6f253f83007"
+  },
+  "src/KeqCctv/TileImageProcessor.cs": {
+    "mtime": 1796631655.5717013,
+    "seen": 1796927417.5972488,
+    "ast_hash": "b0e2fa05ebcba830680ff98ad288f0b1",
+    "semantic_hash": "b0e2fa05ebcba830680ff98ad288f0b1"
+  },
+  "src/KeqCctv/TileVideoSurface.cs": {
+    "mtime": 1796926343.6894903,
+    "seen": 1796927417.5972497,
+    "ast_hash": "ccda7988a170d23be39531dc3398516e",
+    "semantic_hash": "ccda7988a170d23be39531dc3398516e"
+  },
+  "src/KeqCctv/TripwireTracker.cs": {
+    "mtime": 1796910906.2326183,
+    "seen": 1796927417.5972507,
+    "ast_hash": "561d165ff6f8c037c03a6ea6bf2af6ad",
+    "semantic_hash": "561d165ff6f8c037c03a6ea6bf2af6ad"
+  },
+  "src/KeqCctv/YoloPersonModel.cs": {
+    "mtime": 1796912725.1326015,
+    "seen": 1796927417.5972517,
+    "ast_hash": "42d6b93dba9d5cf58ab6e5dd512a3df7",
+    "semantic_hash": "42d6b93dba9d5cf58ab6e5dd512a3df7"
+  },
+  "AGENTS.md": {
+    "mtime": 1796925654.632866,
+    "seen": 1796927417.5972526,
+    "ast_hash": "920763a9791c2f8f0e2ce29bad2ce5ea",
+    "semantic_hash": "920763a9791c2f8f0e2ce29bad2ce5ea"
+  },
+  "MEMORY.md": {
+    "mtime": 1796912146.0113447,
+    "seen": 1796927417.5972536,
+    "ast_hash": "ed11b45a13e2ed3ed8c5d1e536277cdb",
+    "semantic_hash": "ed11b45a13e2ed3ed8c5d1e536277cdb"
+  },
+  "README.md": {
+    "mtime": 1796916863.7210124,
+    "seen": 1796927417.5972545,
+    "ast_hash": "3153f491c2ba9e8048019a0073157eb0",
+    "semantic_hash": "3153f491c2ba9e8048019a0073157eb0"
+  },
+  "docs/plans/Keq-CCTV-Improvement-Plan.md": {
+    "mtime": 1796627048.113402,
+    "seen": 1796927417.5972557,
+    "ast_hash": "b91890febe693f09b5b02699904e1cfa",
+    "semantic_hash": "b91890febe693f09b5b02699904e1cfa"
+  }
+}

@@ -23,6 +23,7 @@ public partial class MainWindow
         TestAiTools();
         TestTileImagePresets();
         TestTileZoom();
+        TestPersonTrailOverlay();
         TestDetectionArea();
         var diagnostics = new DiagnosticsForm(this, settings, ffmpeg);
         var columnHeaders = Descendants(diagnostics).OfType<DataGrid>().Single().Columns.Select(column => column.Header).ToHashSet();
@@ -38,6 +39,7 @@ public partial class MainWindow
               Descendants(preferences).OfType<TextBox>().Any(box => box.Text == "3") && AiToggle.IsChecked == false,
             "AI detection starts off and settings expose the model and three FPS default");
         preferences.Close();
+        TestPersonTrackingPreferences();
         TestDetectionSettings();
         var originalSettings = settings;
         settings = settings with { AiModel = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.onnx") };

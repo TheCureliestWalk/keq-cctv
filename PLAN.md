@@ -1,5 +1,14 @@
 # Keq CCTV Implementation Plan
 
+## Xiaomi CMSXJ17A live view | 2026-12-12
+
+Start-Xiaomi.cmd launches go2rtc with setup on localhost port 21984. Verified release 1.10.0 checksum and three distinct synthetic frames over RTSP TCP on 28554. Launcher syntax passed. Release build passed with zero warnings and errors. Account configuration found. Launcher YAML adjusted and syntax checked. Saved xiaomi17a in the running bridge. Two UDP timeouts and SD RTSP 404 blocked live verification. Release rebuild passed with zero warnings and errors.
+
+- [x] Verify a loopback-only go2rtc release with synthetic video and FFmpeg over TCP. Keep account data outside Git.
+- [ ] Use Add → Xiaomi in the local bridge, select the account region and match the device at 192.168.1.44. Stop if unsupported. Reconnection needs internet for Xiaomi keys.
+- [ ] Save the generated source as xiaomi17a and verify moving frames for 60 seconds with FFmpeg. Try SD if HD fails.
+- [ ] In the camera dialog (Dialogs.cs), add rtsp://127.0.0.1:28554/xiaomi17a as the RTSP URL. Leave recording and AI off. Confirm live motion, restart and reconnect via MediaEngine.cs. Remove the test profile and stop the bridge on rollback.
+
 Update this file whenever you add a feature or modify code. Record the intended behavior before editing code and the verification result afterward. Use `docs/plans/Keq-CCTV-Improvement-Plan.md` for the earlier recorder work and its LAN acceptance targets.
 
 Run a fresh Release build after code changes using the command in [AGENTS.md](AGENTS.md). Record the result in the relevant verification section.
@@ -65,6 +74,8 @@ Keep zoom, presets, and overlays in the wall renderer. Keep stream pairing in ca
 
 - [x] In Live and Playback, zoom the video under the cursor when the mouse wheel moves over a tile showing video. Keep the image point beneath the cursor fixed as the image scales. Track zoom per tile and clamp zoom between the original fit-to-tile size and 8×.
 - [x] Verify cursor anchoring, tile independence, the original-size limit, and containment within the tile. Verify that overlays and video stay aligned during zoom and resize.
+- [x] Add left-button drag to pan a zoomed video in Live and Playback, including the event player. Start panning after the Windows drag threshold. Constrain movement to the video edges. Move detection boxes and walking trails with the video. Preserve camera selection and double-click focus. Scrolling down to fit recenters the video.
+- [x] Verified drag behavior, edge limits, independent tile position, overlay alignment, and reset to fit. The standard Release build passed with zero warnings and errors. All 176 core checks and 118 WPF smoke checks passed.
 
 ### 5. Detect objects with YOLO26n
 
@@ -158,6 +169,51 @@ flowchart TD
     L --> M["Save Main stream footage from the rolling buffer"]
     M --> N["Double-click the event to play its 20-second window"]
 ```
+
+## Person Tracking and walking trails
+
+Requested and approved on 2026-12-10. Add a **Person Tracking** toggle and a **Settings > Tracking Method** selector. Draw each detected person's walking trail on their live camera tile. The toggle defaults to off. ByteTrack is the default method. Deep SORT uses a local ONNX appearance model and reports an error when it cannot open the model.
+
+- [x] Offer **SORT**, **Deep SORT**, and **ByteTrack**. ByteTrack is the default and is the method requested as “bytesort.” Use Kalman motion and overlap for SORT, appearance similarity for Deep SORT, and weak-detection continuation for ByteTrack. [SORT](https://arxiv.org/abs/1602.00763) · [Deep SORT](https://arxiv.org/abs/1703.07402) · [ByteTrack](https://arxiv.org/abs/2110.06864)
+- [x] Place **Person Tracking** beside **AI Detection**. Default to off and remember the user's choice. Use detections from the active YOLO26n or RF-DETR model. If AI Detection is off, show that it must be enabled before trails appear.
+- [x] Draw the last five seconds of observed foot positions as a fading line. Show a small arrow for recent movement. Give each track a stable color within the camera and break the line after a tracking gap. Keep trails on live tiles and project them through Main or Sub display geometry, crop, zoom, and resizing.
+- [x] Keep the existing doorway and gate tripwire independent of the walking trail setting. Toggling trails or changing their method leaves crossing events and event recording active.
+
+### Verification
+
+- [x] Ran the required Release build on 2026-12-10 with zero warnings and errors. All 167 core checks and 111 WPF smoke checks passed. Live configuration hashes matched before and after smoke.
+- [x] Exercised SORT, Deep SORT, and ByteTrack with both actual detector exports on an eight-frame translated person fixture. All six combinations produced an eight-point trail. Deep SORT produced a real appearance vector on each frame. Synthetic cases covered crossings between people, weak detections, missing observations, stationary people, and expired tracks.
+- [x] Verified settings persistence, fading, crop and zoom alignment, and a tripwire event during a walking trail method switch. Verified the local Intel appearance model loads through ONNX Runtime. On the eight-frame Deep SORT fixture, YOLO26n measured 39.1 detector-only FPS and 29.4 FPS with appearance and tracking. RF-DETR measured 5.3 detector-only FPS and 5.0 FPS with appearance and tracking. These are short single-person CPU measurements.
+- [ ] Measure sustained tracking FPS and identity continuity on physical cameras with multiple people and nighttime lighting.
+
+The verified Deep SORT file is installed at `%LOCALAPPDATA%\KeqCctv\Models\deep-sort-reid.onnx`. It was converted from the checksum-verified Intel FP32 IR. Intel's published native ONNX returned nonfinite embeddings in the local ONNX Runtime tests. To reproduce the conversion, install `openvino2onnx==1.1.0` and `onnx==1.18.0` under Python 3.11, keep Intel's FP32 `.bin` beside the `.xml`, then run the following command. [Intel model manifest and checksums](https://github.com/openvinotoolkit/open_model_zoo/blob/master/models/intel/person-reidentification-retail-0287/model.yml)
+
+```powershell
+python -m openvino2onnx person-reidentification-retail-0287.xml deep-sort-reid.onnx -n -s
+```
+
+### Walking trail procedure
+
+```mermaid
+flowchart TD
+    A["YOLO26n or RF-DETR detects objects"] --> B["Evaluate existing tripwire events"]
+    A --> C{"Person Tracking enabled?"}
+    C -->|Yes| D["Associate person boxes using the selected method"]
+    D --> E["Keep five seconds of observed foot positions per track"]
+    E --> F["Project trails and arrows onto the live camera tile"]
+    C -->|No| G["Hide walking trails"]
+```
+
+## Live video and Person Tracking latency
+
+Requested 2026-12-10 after trails and live video appeared slow. The running configuration had eight camera entries, RF-DETR selected, ByteTrack enabled, an AI target of 3 FPS per camera, and zero additional camera delay. The existing live wall used a fixed 600 ms display hold and an 8 FPS decode cap. All cameras shared one inference worker.
+
+- [x] Reduce the fixed live display hold from 600 ms to 125 ms, plus each camera's saved additional delay. Cap live preview at 15 real frames per second and keep jitter relative to the display cutoff. Preserve the 8 FPS playback cadence, recording, and independent AI frame sampling.
+- [x] Allow up to three inference workers with per-call ONNX input memory. Keep one inference in flight and one replaceable pending frame per camera. Verify concurrent work, per-camera ordering, latest-frame replacement, and isolated model inputs. Keep tripwire tracking separate and serialize access to the optional appearance model.
+- [x] On this PC with the live app still running, a 48-frame offline probe measured RF-DETR at 3.8 aggregate FPS with one worker and 5.8 FPS with three. YOLO26n measured 14.5 and 26.6 aggregate FPS. These are total inference rates over synthetic fixture inputs. Eight cameras at a 3 FPS target request 24 inferences per second.
+- [x] All 176 core checks and 111 WPF checks passed. FFmpeg fixtures verified 15 FPS live output, a 6 FPS source with no duplicated frames, an 8 FPS playback path, and unchanged 3 FPS AI sampling. Live configuration hashes matched before and after smoke.
+- [x] The exact standard Release build compiled, and MSBuild could not replace the apphost held by the running app. A separate Release output at `src\KeqCctv\bin\LowLatency` built with zero warnings and errors. The existing live session stayed open.
+- [ ] Recheck end-to-end video latency and achieved tracking FPS on the physical recorder after opening the updated build.
 
 ## Recorded detection overlays and event thumbnails
 

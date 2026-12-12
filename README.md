@@ -29,11 +29,12 @@ If you see **Login rejected**, edit the affected camera entries, save the correc
 
 ## Zoom, image processing, and AI detection
 
-- Scroll over a camera's video to zoom around the pointer. Scroll out to return to fit-to-tile size. Right-click a tile and use **Image Processing** for a display preset or **Default** to restore the original view. PNG captures and recordings use the source image.
+- Scroll over a camera's video to zoom around the pointer. While zoomed in, hold the left mouse button and drag to pan. Scroll out to fit and recenter the image. Right-click a tile and use **Image Processing** for a display preset or **Default** to restore the original view. PNG captures and recordings use the source image.
 - In **Settings > Detection Model**, select **YOLO26n** or **RF-DETR** and choose the corresponding local ONNX file. The app discovers `yolo26n.onnx` and `rfdetr-nano.onnx` in `%LOCALAPPDATA%\KeqCctv\Models`. Export YOLO26n with `yolo export model=yolo26n.pt format=onnx nms=False`. For RF-DETR, use the official Nano detection export with FP32 inputs and outputs. [RF-DETR ONNX export](https://rfdetr.roboflow.com/latest/exports/onnx/)
 - Turn on **AI Detection** in the top bar. The starting target is 3 FPS per camera, adjustable from 1 to 20 FPS. When the PC falls short, the app shows the achieved rate. AI stays active while you review recordings.
 - Right-click a live tile and open **Detection Area and Tripwire**. Draw a box around the doorway and its approach to detect from a native Main stream crop. Draw a line across the threshold to log people and cars crossing in either direction. The arrow points in the Entered direction. Use **Reverse Entered and Exited** to swap the directions.
 - Detection normally uses the Sub stream when no crop is set. A main-only camera can use its Main stream for a configured tripwire. The built-in recorder derives its Main and Sub URLs from the channel. Pair profiles with the same field of view to keep boxes aligned when switching streams.
+- Turn on **Person Tracking** beside **AI Detection** to show each person's last five seconds of observed movement on the live tile. The trail fades, and a small arrow indicates recent walking direction. Choose **SORT**, **Deep SORT**, or **ByteTrack** in **Settings > Tracking Method**. ByteTrack is the default. Deep SORT uses a local Intel appearance model at `%LOCALAPPDATA%\KeqCctv\Models\deep-sort-reid.onnx`. The tripwire continues to generate crossing events independently. [Intel appearance model](https://docs.openvino.ai/2023.3/omz_models_model_person_reidentification_retail_0287.html)
 
 ## PC archive controls
 

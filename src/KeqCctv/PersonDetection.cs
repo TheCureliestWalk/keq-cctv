@@ -11,27 +11,28 @@ internal readonly record struct DetectionSample(IReadOnlyList<DetectionBox> Boxe
     double FramesPerSecond, VideoFrameArea SourceArea, long AcquiredTimestamp, DetectionRegion? Crop = null,
     int Connection = 0);
 
+internal delegate void DetectionFrameHandler(DetectionSample sample, ReadOnlySpan<byte> pixels);
+
 internal sealed class PersonDetection : IAsyncDisposable
 {
     private readonly object gate = new();
     private readonly IObjectDetectionModel model;
     private readonly CancellationTokenSource stop = new();
-    private readonly Channel<CameraWorker> ready = Channel.CreateUnbounded<CameraWorker>(new() { SingleReader = true });
+    private readonly Channel<CameraWorker> ready;
     private readonly HashSet<Task> cameras = [];
     private readonly Task inference;
     private Task? disposal;
 
-    public PersonDetection(string modelPath, DetectionModelKind kind = DetectionModelKind.Yolo26n)
-        : this(DetectionModels.Open(kind, modelPath)) { }
-
-    public PersonDetection(IObjectDetectionModel model)
+    public PersonDetection(IObjectDetectionModel model, int workerCount = 1)
     {
         this.model = model ?? throw new ArgumentNullException(nameof(model));
-        inference = Task.Run(Infer);
+        workerCount = Math.Clamp(workerCount, 1, 3);
+        ready = Channel.CreateUnbounded<CameraWorker>(new() { SingleReader = workerCount == 1 });
+        inference = Task.WhenAll(Enumerable.Range(0, workerCount).Select(_ => Task.Run(Infer)));
     }
 
-    public Task RunCamera(string authenticatedSubstreamUrl, string ffmpeg, int targetFps, double confidence,
-        DeviceAccess access, Action<DetectionSample> onSample, Action<string> onStatus, CancellationToken token,
+    public Task RunCamera(string authenticatedSubstreamUrl, string ffmpeg, int targetFps, Func<double> confidence,
+        DeviceAccess access, DetectionFrameHandler onSample, Action<string> onStatus, CancellationToken token,
         DetectionRegion? crop = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(targetFps, 1);
@@ -50,8 +51,8 @@ internal sealed class PersonDetection : IAsyncDisposable
         }
     }
 
-    private async Task DecodeCamera(string url, string ffmpeg, int targetFps, double confidence, DeviceAccess access,
-        Action<DetectionSample> onSample, Action<string> onStatus, CancellationToken token, DetectionRegion? crop)
+    private async Task DecodeCamera(string url, string ffmpeg, int targetFps, Func<double> confidence, DeviceAccess access,
+        DetectionFrameHandler onSample, Action<string> onStatus, CancellationToken token, DetectionRegion? crop)
     {
         using var active = CancellationTokenSource.CreateLinkedTokenSource(token, stop.Token);
         var camera = new CameraWorker(active.Token, confidence, onSample, crop);
@@ -129,7 +130,7 @@ internal sealed class PersonDetection : IAsyncDisposable
             camera.Pending = frame;
             if (!camera.Scheduled)
             {
-                // A camera has one queue entry and replaces its waiting image until its turn.
+                // A camera has one scheduled or active call and replaces its waiting frame.
                 camera.Scheduled = true;
                 ready.Writer.TryWrite(camera);
             }
@@ -158,23 +159,30 @@ internal sealed class PersonDetection : IAsyncDisposable
                 {
                     frame = camera.Pending;
                     camera.Pending = null;
-                    camera.Scheduled = false;
                 }
-                if (frame is null) continue;
                 try
                 {
-                    if (camera.Token.IsCancellationRequested || camera.InferenceFailed.Task.IsCompleted) continue;
+                    if (frame is null || camera.Token.IsCancellationRequested || camera.InferenceFailed.Task.IsCompleted) continue;
                     var boxes = model.Detect(frame.Pixels, frame.Area, camera.Token, camera.Confidence);
                     if (camera.Token.IsCancellationRequested || Volatile.Read(ref camera.Connection) != frame.Connection) continue;
                     camera.OnSample(new DetectionSample(boxes, frame.AcquiredAt, frame.Connection.MeasureRate(),
-                        frame.Area, frame.AcquiredTimestamp, camera.Crop, frame.Connection.Number));
+                        frame.Area, frame.AcquiredTimestamp, camera.Crop, frame.Connection.Number), frame.Pixels);
                 }
                 catch (OperationCanceledException) when (camera.Token.IsCancellationRequested) { }
                 catch (Exception error) when (error is OnnxRuntimeException or InvalidDataException)
                 {
                     if (!camera.Token.IsCancellationRequested) camera.InferenceFailed.TrySetResult();
                 }
-                finally { Return(frame); }
+                finally
+                {
+                    Return(frame);
+                    lock (gate)
+                    {
+                        if (camera.Pending is not null && disposal is null && !camera.Token.IsCancellationRequested)
+                            ready.Writer.TryWrite(camera);
+                        else camera.Scheduled = false;
+                    }
+                }
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -204,12 +212,12 @@ internal sealed class PersonDetection : IAsyncDisposable
         }
     }
 
-    private sealed class CameraWorker(CancellationToken token, double confidence, Action<DetectionSample> onSample,
+    private sealed class CameraWorker(CancellationToken token, Func<double> confidence, DetectionFrameHandler onSample,
         DetectionRegion? crop)
     {
         public CancellationToken Token { get; } = token;
-        public double Confidence { get; } = Math.Clamp(confidence, 0.05, 1);
-        public Action<DetectionSample> OnSample { get; } = onSample;
+        public double Confidence => Math.Clamp(confidence(), 0.05, 1);
+        public DetectionFrameHandler OnSample { get; } = onSample;
         public DetectionRegion? Crop { get; } = crop;
         public TaskCompletionSource InferenceFailed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CameraConnection? Connection;

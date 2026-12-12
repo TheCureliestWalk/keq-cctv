@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -51,7 +52,7 @@ internal sealed class YoloPersonModel : IObjectDetectionModel
     ];
     private readonly InferenceSession session;
     private readonly long[] inputShape;
-    private readonly float[] input;
+    private readonly int inputLength;
     private readonly string[] inputNames, outputNames;
     private readonly string[]? customLabels;
 
@@ -86,10 +87,10 @@ internal sealed class YoloPersonModel : IObjectDetectionModel
             inputShape = [1, 3, height, width];
             inputNames = [image.Key];
             outputNames = [detection.Key];
-            input = new float[3 * width * height];
+            inputLength = 3 * width * height;
             if (!IsOutputShape(Array.ConvertAll(detection.Value.Dimensions, value => (long)value), allowDynamic: true))
                 throw IncompatibleOutput();
-            _ = Run(default, CancellationToken.None, validateOnly: true, confidence: 0.25);
+            _ = Run(default, default, CancellationToken.None, 0.25, validateOnly: true);
         }
         catch (Exception error)
         {
@@ -108,25 +109,36 @@ internal sealed class YoloPersonModel : IObjectDetectionModel
     }
 
     public IReadOnlyList<DetectionBox> Detect(ReadOnlySpan<byte> bgr, VideoFrameArea source, CancellationToken token,
-        double confidence = 0.25)
+        double confidence = 0.25) => Run(bgr, source, token, confidence);
+
+    private IReadOnlyList<DetectionBox> Run(ReadOnlySpan<byte> bgr, VideoFrameArea source, CancellationToken token,
+        double confidence, bool validateOnly = false)
     {
         token.ThrowIfCancellationRequested();
-        var letterbox = new DetectionLetterbox(source, (int)inputShape[3], (int)inputShape[2]);
-        letterbox.Prepare(bgr, input);
-        return Run(letterbox, token, validateOnly: false, confidence);
-    }
+        var buffer = ArrayPool<float>.Shared.Rent(inputLength);
+        try
+        {
+            var input = buffer.AsMemory(0, inputLength);
+            DetectionLetterbox letterbox = default;
+            if (validateOnly)
+                input.Span.Clear();
+            else
+            {
+                letterbox = new DetectionLetterbox(source, (int)inputShape[3], (int)inputShape[2]);
+                letterbox.Prepare(bgr, input.Span);
+            }
 
-    private IReadOnlyList<DetectionBox> Run(DetectionLetterbox letterbox, CancellationToken token, bool validateOnly, double confidence)
-    {
-        using var options = new RunOptions();
-        using var cancellation = token.Register(() => options.Terminate = true);
-        using var tensor = OrtValue.CreateTensorValueFromMemory(input, inputShape);
-        using var outputs = session.Run(options, inputNames, [tensor], outputNames);
-        var value = outputs.Single();
-        var shape = value.GetTensorTypeAndShape().Shape;
-        if (!IsOutputShape(shape) || customLabels is not null && shape[2] != 6) throw IncompatibleOutput();
-        return validateOnly ? Array.Empty<DetectionBox>()
-            : ReadBoxes(value.GetTensorDataAsSpan<float>(), shape, letterbox, (float)Math.Clamp(confidence, 0.05, 1), customLabels);
+            using var options = new RunOptions();
+            using var cancellation = token.Register(() => options.Terminate = true);
+            using var tensor = OrtValue.CreateTensorValueFromMemory(OrtMemoryInfo.DefaultInstance, input, inputShape);
+            using var outputs = session.Run(options, inputNames, [tensor], outputNames);
+            var value = outputs.Single();
+            var shape = value.GetTensorTypeAndShape().Shape;
+            if (!IsOutputShape(shape) || customLabels is not null && shape[2] != 6) throw IncompatibleOutput();
+            return validateOnly ? Array.Empty<DetectionBox>()
+                : ReadBoxes(value.GetTensorDataAsSpan<float>(), shape, letterbox, (float)Math.Clamp(confidence, 0.05, 1), customLabels);
+        }
+        finally { ArrayPool<float>.Shared.Return(buffer); }
     }
 
     private static bool IsOutputShape(ReadOnlySpan<long> shape, bool allowDynamic = false) =>

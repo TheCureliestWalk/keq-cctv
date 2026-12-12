@@ -1,0 +1,7 @@
+@echo off
+setlocal
+set "BRIDGE=%LOCALAPPDATA%\KeqCctv\XiaomiBridge"
+if not exist "%BRIDGE%" mkdir "%BRIDGE%" || exit /b 1
+cd /d "%BRIDGE%" || exit /b 1
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $zip='go2rtc-1.10.0.zip'; if (!(Test-Path $zip)) {Invoke-WebRequest -UseBasicParsing 'https://github.com/AlexxIT/go2rtc/releases/download/v1.10.0/go2rtc_win64.zip' -OutFile $zip}; if ((Get-FileHash $zip).Hash -ne '59a5db8a77f6c364ec0ff604d42d3bc39455d7bdde344569753d62750bd20a8b'){throw 'Invalid go2rtc download'}; Expand-Archive $zip -DestinationPath bin -Force; if (!(Test-Path go2rtc.yaml)) { @('api:', '  listen: 127.0.0.1:21984','rtsp:', '  listen: 127.0.0.1:28554','webrtc:', '  listen: ''''', 'streams:') | Set-Content go2rtc.yaml -Encoding ascii }; $p=Start-Process .\bin\go2rtc_windows_amd64.exe -WorkingDirectory (Get-Location).Path -WindowStyle Hidden -PassThru; try {Start-Sleep 2; if ($p.HasExited){throw 'Bridge stopped'}; foreach ($port in 21984,28554){Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -OwningProcess $p.Id -ErrorAction Stop | Out-Null}; Invoke-WebRequest -UseBasicParsing http://127.0.0.1:21984/ -TimeoutSec 5 | Out-Null; Start-Process 'http://127.0.0.1:21984/'; Write-Host 'Add > Xiaomi. Save as xiaomi17a. Keep this window open.'; Read-Host 'Press Enter to stop go2rtc'} finally {if (!$p.HasExited){$p.Kill()}}"
+if errorlevel 1 pause

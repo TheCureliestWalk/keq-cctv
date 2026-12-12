@@ -15,7 +15,8 @@ internal sealed record Camera(
 internal sealed record Settings(string Ffmpeg, string Archive, List<Camera> Cameras,
     StoragePolicy? Quota = null, int RecorderOffsetMinutes = 420,
     bool AiEnabled = false, string AiModel = "", int AiFramesPerSecond = 3, double AiConfidence = 0.5,
-    DetectionModelKind AiDetector = DetectionModelKind.Yolo26n, string RfDetrModel = "")
+    DetectionModelKind AiDetector = DetectionModelKind.Yolo26n, string RfDetrModel = "",
+    bool PersonTracking = false, TrackingMethod TrailMethod = TrackingMethod.ByteTrack)
 {
     public static string Home => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KeqCctv");

@@ -42,6 +42,8 @@
      </Button>
      <ToggleButton x:Name="AiToggle" Click="AiToggle_Click" Content="AI Detection" Style="{StaticResource HeaderToggle}"
       Margin="0,0,5,0" AutomationProperties.Name="AI Detection"/>
+     <ToggleButton x:Name="PersonTrackingToggle" Click="PersonTrackingToggle_Click" Content="Person Tracking"
+      Style="{StaticResource HeaderToggle}" Margin="0,0,5,0" AutomationProperties.Name="Person Tracking"/>
      <Button Content="AI Tools" Click="AiTools_Click" Style="{StaticResource Quiet}" Margin="0,0,5,0"/>
      <Button Content="Settings" Click="Settings_Click" Style="{StaticResource Quiet}"/>
     </StackPanel>

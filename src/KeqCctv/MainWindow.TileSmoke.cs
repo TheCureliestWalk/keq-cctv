@@ -10,6 +10,28 @@ namespace KeqCctv;
 
 public partial class MainWindow
 {
+    private void TestPersonTrackingPreferences()
+    {
+        Check(PersonTrackingToggle.IsChecked == false, "Person Tracking starts off");
+        var form = new SettingsForm(this, settings);
+        Check(Descendants(form).OfType<ComboBox>().Single(box => box.Items.Contains("ByteTrack")) is
+                { SelectedItem: "ByteTrack" } methods && methods.Items.Cast<string>().SequenceEqual(["SORT", "Deep SORT", "ByteTrack"]),
+            "Tracking Method lists all three trackers and defaults to ByteTrack");
+        form.Close();
+        var session = detectionWork;
+        PersonTrackingToggle.IsChecked = true;
+        PersonTrackingToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(settings.PersonTracking && AiToggle.IsChecked == false && ReferenceEquals(detectionWork, session) &&
+            Equals(PersonTrackingToggle.ToolTip, "Requires AI Detection."),
+            "turning on trails remembers the preference and keeps AI detection independent");
+        Check(Save(settings with { TrailMethod = TrackingMethod.Sort }, detectionOnly: true) &&
+            tracking.Method == TrackingMethod.Sort && ReferenceEquals(detectionWork, session),
+            "changing Tracking Method replaces only the trail preference");
+        PersonTrackingToggle.IsChecked = false;
+        PersonTrackingToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(!settings.PersonTracking && !tracking.Enabled, "the Person Tracking toggle disables walking trails");
+    }
+
     private void TestDetectionArea()
     {
         var pixels = new byte[MediaEngine.Stride * MediaEngine.Height];
@@ -39,12 +61,14 @@ public partial class MainWindow
         var second = first with { Y = .45 };
         var before = new DetectionSample([first], time, 3, area, stamp, crop, 1);
         var after = before with { Boxes = [second], AcquiredTimestamp = stamp + Stopwatch.Frequency / 3 };
-        Check(!feed.Add(camera, before, EventHistory.AiPersonTopic).Any(),
+        var byteTrack = new TrackingPreference(true, TrackingMethod.ByteTrack);
+        var sort = new TrackingPreference(true, TrackingMethod.Sort);
+        Check(!feed.Add(camera, before, EventHistory.AiPersonTopic, byteTrack).Any(),
             "a car on the approach side creates no Person or crossing event");
-        var crossing = feed.Add(camera, after, EventHistory.AiPersonTopic).Single();
+        var crossing = feed.Add(camera, after, EventHistory.AiPersonTopic, sort).Single();
         Check(crossing.CameraId == camera && crossing.DisplayKind == "Car entered" && crossing.EventId.Length > 0 &&
             feed.Match(after.AcquiredTimestamp)?.Boxes.Single() is { ClassId: 2, Score: .9 },
-            "a car crossing the crop projects its box and produces a labeled event");
+            "a car crossing the crop produces a labeled event even when the walking trail method changes");
         Check(!feed.Add(camera, before with { AcquiredTimestamp = stamp + Stopwatch.Frequency, Connection = 2 },
                 EventHistory.AiPersonTopic).Any(),
             "the first frame after reconnect cannot report a crossing from an earlier connection");
@@ -53,6 +77,22 @@ public partial class MainWindow
               feed.Match(reconnectedAt)?.Motion.Single() == default(DetectionMotion) &&
               feed.Match(reconnectedAt + 2 * Stopwatch.Frequency) is null,
             "live overlays exclude future and stale samples and discard velocity on reconnect");
+
+        var personFeed = new DetectionFeed(null, .5);
+        var walking = before with { Boxes = [first with { Label = "person", ClassId = 0 }] };
+        var nextStep = walking with
+        {
+            Boxes = [first with { Label = "person", ClassId = 0, X = .43 }],
+            AcquiredTimestamp = stamp + Stopwatch.Frequency / 3
+        };
+        _ = personFeed.Add(camera, walking, EventHistory.AiPersonTopic, byteTrack).ToArray();
+        _ = personFeed.Add(camera, nextStep, EventHistory.AiPersonTopic, byteTrack).ToArray();
+        Check(personFeed.Match(nextStep.AcquiredTimestamp)?.Trails.Single().Points is { Count: 2 } points &&
+            Math.Abs(points[1].X - .515) < .001, "the live trail uses full-camera coordinates after inference on a crop");
+        var switched = nextStep with { AcquiredTimestamp = stamp + 2 * Stopwatch.Frequency / 3 };
+        _ = personFeed.Add(camera, switched, EventHistory.AiPersonTopic, sort).ToArray();
+        Check(personFeed.Match(switched.AcquiredTimestamp)?.Trails.Single().Points.Count == 1,
+            "switching the trail method starts a fresh trail");
     }
 
     private void TestDetectionSettings()
@@ -81,7 +121,7 @@ public partial class MainWindow
         {
             var form = new SettingsForm(this, seed);
             var elements = Descendants(form).ToArray();
-            var detector = elements.OfType<ComboBox>().Single();
+            var detector = elements.OfType<ComboBox>().Single(box => box.Items.Contains("YOLO26n"));
             Check(detector.Items.Cast<string>().SequenceEqual(["YOLO26n", "RF-DETR"]),
                 "settings lists the two supported detection models");
             var path = elements.OfType<TextBox>().Single(box => box.IsReadOnly);
@@ -227,6 +267,30 @@ public partial class MainWindow
         Layout(host, hostSize);
         Check(surface.ZoomAt(anchor, -120) && surface.FrameBounds == original && !surface.ZoomAt(anchor, -120),
             "wheel down returns to centered original fit");
+
+        Check(!surface.BeginPan(anchor), "fit-to-tile video does not start a pan");
+        surface.ZoomAt(anchor, 120);
+        var beforePan = surface.FrameBounds;
+        Check(surface.BeginPan(anchor) && !surface.UpdatePan(anchor) && !surface.EndPan() &&
+            surface.FrameBounds == beforePan, "a click on zoomed video does not start a drag");
+        surface.SetDetections([new DetectionBox(.25, .25, .5, .5)]);
+        var stamp = Stopwatch.GetTimestamp();
+        surface.SetTrails([new PersonTrail(1, [new TrailPoint(.45, .72, stamp - Stopwatch.Frequency / 3),
+            new TrailPoint(.65, .72, stamp)])], stamp);
+        Check(surface.BeginPan(anchor) && surface.UpdatePan(anchor + new Vector(20, 10)) &&
+            Math.Abs(surface.FrameBounds.Left - beforePan.Left - 20) < .001 &&
+            Math.Abs(surface.FrameBounds.Top - beforePan.Top - 10) < .001 && second.FrameBounds == original,
+            "left-button drag pans only the zoomed tile");
+        var pannedTrail = ReadVisualPixel(host, hostSize, 226, 164);
+        Check(IsBoxPixel(ReadVisualPixel(host, hostSize, 106, 100)) && pannedTrail.B > 90 && pannedTrail.G > 90,
+            "detection boxes and walking trails pan with the video");
+        surface.UpdatePan(new Point(10000, 10000));
+        Check(surface.FrameBounds.TopLeft == new Point(0, 0), "pan stops at the top and left video edges");
+        surface.UpdatePan(new Point(-10000, -10000));
+        Check(surface.FrameBounds.BottomRight == new Point(viewport.Width, viewport.Height),
+            "pan stops at the bottom and right video edges");
+        Check(surface.EndPan() && !surface.UpdatePan(anchor) && surface.ZoomAt(anchor, -120) &&
+            surface.FrameBounds == original, "releasing the drag stops panning and fit restores the centered frame");
 
         static void Layout(FrameworkElement element, Size size)
         {

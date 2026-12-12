@@ -333,6 +333,7 @@ internal sealed class SettingsForm : Form
     public string AiModel { get; private set; } = "";
     public string RfDetrModel { get; private set; } = "";
     public DetectionModelKind AiDetector { get; private set; }
+    public TrackingMethod TrailMethod { get; private set; }
     public IObjectDetectionModel? PreparedModel { get; private set; }
     public int AiFramesPerSecond { get; private set; }
     public double AiConfidence { get; private set; } = 0.5;
@@ -416,6 +417,11 @@ internal sealed class SettingsForm : Form
         Fields.Children.Add(chooseModel);
         if (requireAiModel)
             Loaded += (_, _) => chooseModel.Focus();
+        var trackingMethod = Label("Tracking Method", new ComboBox
+        {
+            ItemsSource = new[] { "SORT", "Deep SORT", "ByteTrack" },
+            SelectedIndex = settings.TrailMethod switch { TrackingMethod.Sort => 0, TrackingMethod.DeepSort => 1, _ => 2 }
+        });
         Section("Local recordings");
         var archive = Field("_Archive folder", settings.Archive);
         Fields.Children.Add(Action("Choose archive folder", () =>
@@ -528,6 +534,7 @@ internal sealed class SettingsForm : Form
             }
             RecorderOffset = offset;
             AiDetector = kind;
+            TrailMethod = trackingMethod.SelectedIndex switch { 0 => TrackingMethod.Sort, 1 => TrackingMethod.DeepSort, _ => TrackingMethod.ByteTrack };
             AiModel = next.AiModel;
             RfDetrModel = next.RfDetrModel;
             AiFramesPerSecond = rate;
