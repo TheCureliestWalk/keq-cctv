@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Compute version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$project = Get-Content src/KeqCctv/KeqCctv.csproj
+          $base = ($project.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
+          if (-not $base) { throw "No <Version> found in KeqCctv.csproj" }
+          $version = "$base.${{ github.run_number }}"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Release version: $version"
+
+      - name: Build
+        run: dotnet build src/KeqCctv/KeqCctv.csproj -c Release -p:Version=${{ steps.version.outputs.version }}
+
+      - name: Publish
+        run: >
+          dotnet publish src/KeqCctv/KeqCctv.csproj -c Release -r win-x64 --self-contained true
+          -p:Version=${{ steps.version.outputs.version }}
+          -o publish/KeqCctv
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $zip = "KeqCctv-${{ steps.version.outputs.tag }}-win-x64.zip"
+          Compress-Archive -Path publish/KeqCctv/* -DestinationPath $zip
+          "ZIP=$zip" >> $env:GITHUB_ENV
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          gh release create "${{ steps.version.outputs.tag }}" "$env:ZIP"
+          --target "${{ github.sha }}"
+          --title "Keq CCTV ${{ steps.version.outputs.tag }}"
+          --generate-notes

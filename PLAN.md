@@ -1,5 +1,15 @@
 # Keq CCTV Implementation Plan
 
+## GitHub release on every push | 2026-12-12
+
+Requested 2026-12-12. The repository already pushes to `origin` (github.com/TheCureliestWalk/keq-cctv).
+
+- [x] Add `.github/workflows/release.yml`. On every push to `main`, build on `windows-latest` with .NET 10, publish `src/KeqCctv` self-contained for win-x64, zip it and create a GitHub release.
+- [x] Version each release as `<csproj Version>.<run number>` (for example `v1.3.1.42`), stamp that version into the binaries and tag the pushed commit. Raise `<Version>` in `KeqCctv.csproj` for major, minor or patch changes.
+- [x] Generate release notes from commits. FFmpeg is not bundled; the app uses PATH or the Settings path.
+
+Verification: the version step reads 1.3.1 from the csproj. A local self-contained win-x64 publish with `-p:Version=1.3.1.999` passed, and KeqCctv.exe reports file version 1.3.1.999. Release build passed with 0 warnings and 0 errors.
+
 ## Xiaomi CMSXJ17A live view | 2026-12-12
 
 Start-Xiaomi.cmd launches go2rtc with setup on localhost port 21984. Verified release 1.10.0 checksum and three distinct synthetic frames over RTSP TCP on 28554. Launcher syntax passed. Release build passed with zero warnings and errors. Account configuration found. Launcher YAML adjusted and syntax checked. Saved xiaomi17a in the running bridge. Two UDP timeouts and SD RTSP 404 blocked live verification. Release rebuild passed with zero warnings and errors.
